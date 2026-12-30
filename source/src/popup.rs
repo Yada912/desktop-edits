@@ -1,13 +1,16 @@
 //! The Shelf, the settings window, and the pages that open from the dock's readings. Only one is open at a time. It is created when opened
 //! and everything it used is released when it closes.
 use crate::config::{kind, Config, Id, Side};
-use crate::draw::Canvas;
+use crate::draw::{rect, Canvas};
+use crate::editor;
+use crate::layer::{self, Shadow};
+use crate::looks::{Look, Win, K};
 use crate::store::Thing;
 use crate::read::Past;
-use crate::{choose, drag, icon, rate, with, App, HOT, HOVER, LINE, ON, TEXT, WM_MOUSELEAVE};
+use crate::menu::choose;
+use crate::{drag, icon, rate, with, App, WM_MOUSELEAVE};
 use windows::core::w;
 use windows::Win32::Foundation::*;
-use windows::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND};
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::System::Ole::{OleGetClipboard, RevokeDragDrop};
@@ -16,37 +19,37 @@ use windows::Win32::UI::Shell::ShellExecuteW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const FACE: u32 = 0x26292F;
-const RULE: u32 = 0x3B4049;
-const DIM: u32 = 0xB6BEC9;
-const BUTTON: u32 = 0x3A3D43;
-const BUTTON_HOVER: u32 = 0x4A4E55;
-const PICKED: u32 = 0x2F6DA3;
-
-const I_CLOSE: &str = "6 6 18 18;18 6 6 18";
-const I_CHECK: &str = "5 12.5 10 17.5 19 7";
-const I_LESS: &str = "6 14 12 8 18 14";
-const I_MORE: &str = "6 10 12 16 18 10";
-const I_MINUS: &str = "6 12 18 12";
-const I_PLUS: &str = "6 12 18 12;12 6 12 18";
-const I_APP: &str = "4 5 20 5 20 19 4 19 4 5;4 9 20 9";
-const I_FILE: &str = "6 3 14 3 18 7 18 21 6 21 6 3;14 3 14 7 18 7";
-const I_WORDS: &str = "5 6 19 6;5 10 19 10;5 14 14 14;5 18 11 18";
-const I_LINK: &str = "10 14 13 15 16 14 19 11 20 8 18 5 15 4 13 5 12 6;14 10 11 9 8 10 5 13 4 16 6 19 9 20 11 19 12 18";
+pub const I_CLOSE: &str = "6 6 18 18;18 6 6 18";
+pub const I_CHECK: &str = "5 12.5 10 17.5 19 7";
+pub const I_LESS: &str = "6 14 12 8 18 14";
+pub const I_MORE: &str = "6 10 12 16 18 10";
+pub const I_MINUS: &str = "6 12 18 12";
+pub const I_PLUS: &str = "6 12 18 12;12 6 12 18";
+pub const I_APP: &str = "4 5 20 5 20 19 4 19 4 5;4 9 20 9";
+pub const I_FILE: &str = "6 3 14 3 18 7 18 21 6 21 6 3;14 3 14 7 18 7";
+pub const I_WORDS: &str = "5 6 19 6;5 10 19 10;5 14 14 14;5 18 11 18";
+pub const I_LINK: &str = "10 14 13 15 16 14 19 11 20 8 18 5 15 4 13 5 12 6;14 10 11 9 8 10 5 13 4 16 6 19 9 20 11 19 12 18";
 
 /// Font places in the window's canvas.
-const SMALL: usize = 0;
-const NORMAL: usize = 1;
-const TITLE: usize = 2;
-const HEAD: usize = 3;
+pub const SMALL: usize = 0;
+pub const NORMAL: usize = 1;
+pub const TITLE: usize = 2;
+pub const HEAD: usize = 3;
 
 #[derive(Clone, Copy, PartialEq)]
-pub enum View { Shelf, Settings, Page(Id) }
+pub enum View { Shelf, Settings, Page(Id), Looks }
+
+impl View {
+    /// Which window's own values it uses. The Looks window always follows the shared ones.
+    pub fn win(self) -> Option<Win> {
+        match self { View::Shelf => Some(Win::Shelf), View::Settings => Some(Win::Settings), View::Page(_) => Some(Win::Pages), View::Looks => None }
+    }
+}
 
 /// Everything in these windows that can be clicked.
 #[derive(Clone, Copy, PartialEq)]
-enum Act {
-    Close,
+pub enum Act {
+    Close, Looks, Edit(editor::Do),
     Every(u32), Fahrenheit(bool), Pause, Animate, Reset,
     On(Id), Part(Id, u8), OtherSide(Id), Shift(Id, isize), Step(Id, usize, i8), Warn(i32),
     /// The button at the foot of a page.
@@ -55,20 +58,26 @@ enum Act {
 }
 
 pub struct Popup {
-    hwnd: HWND,
+    pub hwnd: HWND,
     view: View,
-    canvas: Canvas,
+    pub canvas: Canvas,
+    /// The values it is drawn with, and where it is on the screen.
+    pub look: Look,
+    place: RECT,
+    shadow: Option<(RECT, Shadow)>,
+    /// The sizes the fonts in `canvas` were made for.
+    fonts: (String, [(i32, i32); 4]),
     hits: Vec<(RECT, Act)>,
     /// Where the graph is, and how far across it the pointer is.
     plot: RECT,
     point: Option<i32>,
     /// Shelf tiles, measured from the top of the scrolled content.
     tiles: Vec<RECT>,
-    scroll: i32,
+    pub scroll: i32,
     /// Height of the scrolled content, and the strip of the window that shows it.
-    tall: i32,
-    body: (i32, i32),
-    hover: Option<Act>,
+    pub tall: i32,
+    pub body: (i32, i32),
+    pub hover: Option<Act>,
     press: Option<(Option<Act>, i32, i32)>,
     /// A selection box being drawn, and what was selected before it started.
     boxing: Option<(RECT, Vec<bool>)>,
@@ -79,59 +88,51 @@ pub fn register(module: HINSTANCE, cursor: HCURSOR) {
     unsafe { RegisterClassW(&class); }
 }
 
+/// Closes the open window. The Looks window is separate and stays.
 pub fn close() {
     if let Some(h) = with(|a| a.popup.as_ref().map(|p| p.hwnd)).flatten() {
         unsafe { let _ = DestroyWindow(h); }
     }
 }
 
+fn fonts(l: &Look) -> (String, [(i32, i32); 4]) {
+    let (n, b) = (l.get(K::WeightNormal), l.get(K::WeightStrong));
+    (l.font.clone(), [(l.get(K::TextLabel), n), (l.get(K::TextNormal), n), (l.get(K::TextTitle), b), (l.get(K::TextValue), b)])
+}
+
 /// Opens a window, or closes it if it is the one already open.
 pub fn open(view: View) {
-    let was = with(|a| a.popup.as_ref().map(|p| p.view)).flatten();
-    close();
+    let was = with(|a| if view == View::Looks { a.editor.as_ref().map(|e| e.p.view) } else { a.popup.as_ref().map(|p| p.view) }).flatten();
+    if view == View::Looks { editor::close() } else { close() }
     if was == Some(view) {
         return;
     }
-    let Some((bar, dpi)) = with(|a| (a.hwnd, a.dpi)) else { return };
-    let px = |v: i32| (v * dpi as i32 + 48) / 96;
+    let Some((look, place, dpi)) = with(|a| { let l = a.look(view); (l.clone(), a.window_place(view, &l), a.dpi) }) else { return };
     unsafe {
-        let mut top = RECT::default();
-        let _ = GetWindowRect(bar, &mut top);
-        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
-        let _ = GetMonitorInfoW(MonitorFromWindow(bar, MONITOR_DEFAULTTOPRIMARY), &mut m);
-        let (w, h) = match view { View::Shelf => (760, 500), View::Settings => (800, 640), View::Page(_) => (590, 760) };
-        let w = px(w).min(top.right - top.left - px(20));
-        let y = top.bottom + px(8);
-        let mut h = px(h).min(m.rcMonitor.bottom - y - px(60)).max(px(200));
-        let x = match view { View::Shelf => (top.left + top.right - w) / 2, _ => top.right - w - px(10) };
         let Ok(module) = GetModuleHandleW(None) else { return };
-        let title = match view { View::Shelf => w!("Shelf"), View::Settings => w!("Dock settings"), View::Page(_) => w!("Dock page") };
-        let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST, w!("LightDockWindow"), title, WS_POPUP, x, y, w, h, None, None, Some(module.into()), None) else { return };
-        let _ = DwmSetWindowAttribute(hwnd, DWMWA_WINDOW_CORNER_PREFERENCE, &DWMWCP_ROUND as *const _ as *const _, 4);
-        let canvas = |h| Canvas::new(w, h, dpi, &[(13, 400), (14, 400), (18, 600), (14, 600)]);
-        let Some(first) = canvas(h) else {
+        let title = match view { View::Shelf => w!("Shelf"), View::Settings => w!("Dock settings"), View::Page(_) => w!("Dock page"), View::Looks => w!("Dock looks") };
+        let (w, h) = (place.right - place.left, place.bottom - place.top);
+        let Ok(hwnd) = CreateWindowExW(layer::STYLE, w!("LightDockWindow"), title, WS_POPUP, place.left, place.top, w, h, None, None, Some(module.into()), None) else { return };
+        let f = fonts(&look);
+        let Some(canvas) = Canvas::new(w, h, dpi, &f.0, &f.1) else {
             let _ = DestroyWindow(hwnd);
             return;
         };
+        // Nothing shows until it is drawn.
+        let _ = ShowWindow(hwnd, SW_SHOW);
         with(|a| {
-            a.popup = Some(Popup { hwnd, view, canvas: first, plot: RECT::default(), point: None, hits: Vec::new(), tiles: Vec::new(), scroll: 0, tall: 0, body: (0, 0), hover: None, press: None, boxing: None });
-            a.update();
-            a.draw_popup();
-            // A page is only as tall as what it holds.
-            if let (View::Page(_), Some(p)) = (view, &mut a.popup) {
-                let fits = p.tall + p.body.0 + (h - p.body.1);
-                if fits < h {
-                    if let Some(c) = canvas(fits) { (p.canvas, h) = (c, fits) }
-                    a.draw_popup();
-                }
-            }
+            layer::glass(hwnd, look.on(K::Glass), look.get(K::RoundPopup) > 0);
+            let p = Popup { hwnd, view, canvas, look, place, shadow: None, fonts: f, plot: RECT::default(), point: None, hits: Vec::new(), tiles: Vec::new(), scroll: 0, tall: 0, body: (0, 0), hover: None, press: None, boxing: None };
+            if view == View::Looks { a.editor = Some(editor::Editor::new(p)); a.draw_editor() } else { a.popup = Some(p); a.update(); a.draw_popup() }
         });
-        let _ = SetWindowPos(hwnd, None, 0, 0, w, h, SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE);
         if view == View::Shelf {
             let _ = drag::accept(hwnd, WindowDrops);
+        } else if view == View::Looks {
+            let _ = drag::accept(hwnd, editor::FileDrops);
         }
-        let _ = ShowWindow(hwnd, SW_SHOW);
         let _ = SetForegroundWindow(hwnd);
+        // The Looks window marks which window is open.
+        if view != View::Looks { with(|a| a.draw_editor()); }
     }
 }
 
@@ -144,199 +145,300 @@ impl drag::Drops for WindowDrops {
     fn take(&self, things: Vec<Thing>) { with(|a| a.keep(things)); }
 }
 
-fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
-    RECT { left: x, top: y, right: x + w, bottom: y + h }
-}
-
-fn inside(r: &RECT, x: i32, y: i32) -> bool {
+pub fn inside(r: &RECT, x: i32, y: i32) -> bool {
     (r.left..r.right).contains(&x) && (r.top..r.bottom).contains(&y)
 }
 
 /// Drawing helpers for one pass. Each control also records where it can be clicked.
-struct Pen<'a> { p: &'a mut Popup, dpi: i32 }
+pub struct Pen<'a> { pub p: &'a mut Popup, pub dpi: i32 }
 
 impl Pen<'_> {
-    fn px(&self, v: i32) -> i32 { (v * self.dpi + 48) / 96 }
+    pub fn px(&self, v: i32) -> i32 { (v * self.dpi + 48) / 96 }
+    /// One of the values that can be changed, in screen pixels.
+    pub fn v(&self, k: K) -> i32 { self.px(self.p.look.get(k)) }
+    pub fn c(&self, k: K) -> u32 { self.p.look.colour(k) }
+    /// The left and right edges of the content.
+    pub fn sides(&self) -> (i32, i32) { (self.v(K::PopLeft), self.p.canvas.w - self.v(K::PopRight)) }
+    pub fn border(&self) -> i32 { self.v(K::Border) }
 
-    fn hit(&mut self, r: RECT, act: Act) {
-        // Content scrolled out of sight can't be clicked through the header or footer.
-        let fixed = matches!(act, Act::Close | Act::Reset | Act::Foot(_) | Act::Copy | Act::Remove);
-        let r = if fixed { r } else { RECT { top: r.top.max(self.p.body.0), bottom: r.bottom.min(self.p.body.1), ..r } };
-        if r.top < r.bottom { self.p.hits.push((r, act)) }
+    /// Only the part that can be seen can be clicked.
+    pub fn hit(&mut self, r: RECT, act: Act) {
+        if let Some(r) = self.p.canvas.seen(r) { self.p.hits.push((r, act)) }
     }
 
-    fn tick(&mut self, x: i32, mid: i32, on: bool) {
-        let s = self.px(16);
-        let r = rect(x, mid - s / 2, s, s);
+    /// Text on one line around `mid`. Returns its width.
+    pub fn say(&self, font: usize, s: &str, x: i32, mid: i32, right: i32, k: K) -> i32 {
+        self.p.canvas.text(font, s, RECT { left: x, top: mid, right, bottom: mid }, self.c(k));
+        self.p.canvas.width(font, s)
+    }
+
+    pub fn tick(&mut self, x: i32, mid: i32, on: bool) {
+        let s = self.v(K::CheckSize);
+        let (r, q) = (rect(x, mid - s / 2, s, s), self.v(K::RoundCheck));
         if on {
-            self.p.canvas.round(r, self.px(3), ON);
-            self.p.canvas.icon(I_CHECK, r.left, r.top, s, 0x14171C);
+            self.p.canvas.round(r, q, self.c(K::COn));
+            self.p.canvas.icon(I_CHECK, r.left, r.top, s, self.c(K::CPopup) & 0xFFFFFF);
         } else {
-            self.p.canvas.round(r, self.px(3), 0x1D2025);
-            self.p.canvas.outline(r, self.px(3), 1, 0x9AA3B0);
+            self.p.canvas.outline(r, q, self.border().max(1), self.c(K::CControl));
         }
     }
+
+    pub fn check_width(&self, label: &str) -> i32 { self.v(K::CheckSize) + self.v(K::IconGap) + 1 + self.p.canvas.width(NORMAL, label) }
 
     /// A checkbox with its label. Returns where the next thing can start.
-    fn check(&mut self, x: i32, mid: i32, label: &str, on: bool, act: Act) -> i32 {
-        let w = self.px(24) + self.p.canvas.width(NORMAL, label);
-        let half = self.px(16);
-        if self.p.hover == Some(act) { self.p.canvas.round(RECT { left: x - self.px(6), top: mid - half + 2, right: x + w + self.px(6), bottom: mid + half - 2 }, self.px(4), HOVER) }
+    pub fn check(&mut self, x: i32, mid: i32, label: &str, on: bool, act: Act) -> i32 {
+        let (w, half, edge) = (self.check_width(label), self.v(K::ButtonH) / 2, self.v(K::ButtonPad) / 2);
+        let r = RECT { left: x - edge, top: mid - half, right: x + w + edge, bottom: mid + half };
+        if self.p.hover == Some(act) { self.p.canvas.round(r, self.v(K::RoundButton), self.c(K::CHover)) }
         self.tick(x, mid, on);
-        self.p.canvas.text(NORMAL, label, RECT { left: x + self.px(24), top: mid - half, right: x + w + 2, bottom: mid + half }, TEXT);
-        self.hit(RECT { left: x - self.px(6), top: mid - half, right: x + w + self.px(6), bottom: mid + half }, act);
-        x + w + self.px(22)
+        self.say(NORMAL, label, x + self.v(K::CheckSize) + self.v(K::IconGap) + 1, mid, x + w + 2, K::CText);
+        self.hit(r, act);
+        x + w + edge * 2 + self.v(K::ButtonGap) * 2
     }
 
-    fn button(&mut self, r: RECT, label: &str, picked: bool, able: bool, act: Act) {
-        let fill = if picked { PICKED } else if able && self.p.hover == Some(act) { BUTTON_HOVER } else { BUTTON };
-        self.p.canvas.round(r, self.px(5), fill);
+    pub fn button_width(&self, label: &str) -> i32 { self.p.canvas.width(NORMAL, label) + self.v(K::ButtonPad) * 2 }
+
+    pub fn button(&mut self, r: RECT, label: &str, picked: bool, able: bool, act: Act) {
+        let fill = if picked { K::CButtonOn } else if able && self.p.hover == Some(act) { K::CButtonHover } else { K::CButton };
+        self.p.canvas.round(r, self.v(K::RoundButton), self.c(fill));
         let w = self.p.canvas.width(NORMAL, label);
-        self.p.canvas.text(NORMAL, label, RECT { left: r.left + ((r.right - r.left - w) / 2).max(0), right: r.right + 2, ..r }, if able { TEXT } else { 0x7D8490 });
+        self.p.canvas.text(NORMAL, label, RECT { left: r.left + ((r.right - r.left - w) / 2).max(0), right: r.right + 2, ..r }, if able { self.c(K::CText) } else { self.p.look.faint() });
         if able { self.hit(r, act) }
     }
 
-    fn glyph(&mut self, art: &str, r: RECT, able: bool, act: Act) {
-        let s = self.px(16);
-        if able && self.p.hover == Some(act) { self.p.canvas.round(r, self.px(5), BUTTON_HOVER) }
-        self.p.canvas.icon(art, (r.left + r.right - s) / 2, (r.top + r.bottom - s) / 2, s, if able { LINE } else { 0x565C66 });
-        if able { self.hit(r, act) }
+    /// A button as wide as its label, starting at `x`. Returns where the next one starts.
+    pub fn button_at(&mut self, x: i32, mid: i32, label: &str, picked: bool, able: bool, act: Act) -> i32 {
+        let (w, h) = (self.button_width(label), self.v(K::ButtonH));
+        self.button(rect(x, mid - h / 2, w, h), label, picked, able, act);
+        x + w + self.v(K::ButtonGap)
     }
 
-    /// A name, then buttons of which one is picked.
-    fn choice(&mut self, mut x: i32, mid: i32, name: &str, all: &[(&str, bool, Act)]) -> i32 {
-        self.p.canvas.text(NORMAL, name, rect(x, mid - self.px(16), self.px(240), self.px(32)), DIM);
-        x += self.p.canvas.width(NORMAL, name) + self.px(10);
+    /// The same, ending at `right`. Returns where the one before it ends.
+    pub fn button_before(&mut self, right: i32, mid: i32, label: &str, able: bool, act: Act) -> i32 {
+        let x = right - self.button_width(label);
+        self.button_at(x, mid, label, false, able, act);
+        x - self.v(K::ButtonGap) * 2
+    }
+
+    /// A square icon button around `mid`, starting at `x`. Returns where the next one starts.
+    pub fn glyph(&mut self, art: &str, x: i32, mid: i32, able: bool, act: Act) -> i32 {
+        let (s, b) = (self.v(K::IconPopup), self.v(K::ButtonH));
+        let r = rect(x, mid - b / 2, b, b);
+        if able && self.p.hover == Some(act) { self.p.canvas.round(r, self.v(K::RoundButton), self.c(K::CButtonHover)) }
+        self.p.canvas.icon(art, (r.left + r.right - s) / 2, (r.top + r.bottom - s) / 2, s, if able { self.c(K::CIcon) } else { crate::looks::between(self.c(K::CIcon), self.c(K::CPopup), 0.7) });
+        if able { self.hit(r, act) }
+        x + b
+    }
+
+    /// Moves to the next row when `need` pixels don't fit before `right`.
+    pub fn wrap(&self, x: &mut i32, mid: &mut i32, left: i32, right: i32, need: i32) {
+        if *x > left && *x + need > right { *x = left; *mid += self.v(K::PopRow) }
+    }
+
+    /// A name, then buttons of which one is picked. Starts a new row when there is no room.
+    pub fn choice(&mut self, x: &mut i32, mid: &mut i32, name: &str, all: &[(&str, bool, Act)]) {
+        let (left, right) = self.sides();
+        let label = self.p.canvas.width(NORMAL, name) + self.v(K::ButtonPad);
+        let need = label + all.iter().map(|a| self.button_width(a.0) + self.v(K::ButtonGap)).sum::<i32>();
+        self.wrap(x, mid, left, right, need);
+        self.say(NORMAL, name, *x, *mid, right, K::CLabel);
+        *x += label;
         for (label, on, act) in all {
-            let wide = self.p.canvas.width(NORMAL, label) + self.px(20);
-            self.button(rect(x, mid - self.px(15), wide, self.px(30)), label, *on, true, *act);
-            x += wide + self.px(4);
+            self.wrap(x, mid, left, right, self.button_width(label));
+            *x = self.button_at(*x, *mid, label, *on, true, *act);
         }
-        x + self.px(24)
+        *x += self.v(K::ButtonPad) * 2;
     }
 
-    /// Header and footer, drawn last so scrolled content slides under them.
-    fn frame(&mut self, title: &str, note: &str, foot: &str) {
+    /// The window's background, drawn first. What follows stays between the two strips.
+    pub fn begin(&mut self) {
         let (w, h) = (self.p.canvas.w, self.p.canvas.h);
-        let (top, end) = self.p.body;
-        let c = &self.p.canvas;
-        c.fill(rect(0, 0, w, top), FACE);
-        c.fill(rect(0, end, w, h - end), FACE);
-        c.fill(rect(0, top - 1, w, 1), RULE);
-        c.fill(rect(0, end, w, 1), RULE);
-        c.text(TITLE, title, rect(self.px(20), 0, w / 2, top), TEXT);
-        let n = c.width(NORMAL, note);
-        c.text(NORMAL, note, rect(w - self.px(64) - n, 0, n + 2, top), DIM);
-        c.text(SMALL, foot, RECT { left: self.px(20), top: end, right: w - self.px(200), bottom: h }, DIM);
-        let r = rect(w - self.px(48), (top - self.px(40)) / 2, self.px(40), self.px(40));
-        self.glyph(I_CLOSE, r, true, Act::Close);
-        let view = end - top;
-        if self.p.tall > view {
-            let long = (view * view / self.p.tall).max(self.px(24));
-            let at = top + (view - long) * self.p.scroll / (self.p.tall - view);
-            self.p.canvas.round(rect(w - self.px(8), at + 2, self.px(4), long - 4), self.px(2), 0x6B727D);
+        self.p.body = (self.v(K::PopHeader).min(h / 2), h - self.v(K::PopFooter).min(h / 2));
+        self.p.hits.clear();
+        self.p.canvas.thick = self.p.look.get(K::IconLine);
+        self.p.canvas.clip(None);
+        self.p.canvas.ground(rect(0, 0, w, h), self.v(K::RoundPopup), self.c(K::CPopup), self.border(), self.c(K::CBorder));
+        let edge = self.border();
+        self.p.canvas.clip(Some(RECT { left: edge, top: self.p.body.0.max(edge), right: w - edge, bottom: self.p.body.1.min(h - edge) }));
+    }
+
+    /// The middle of the bottom strip, for its buttons.
+    pub fn foot(&self) -> i32 { (self.p.body.1 + self.p.canvas.h) / 2 }
+
+    /// The two strips and the scroll mark. `room` is what the buttons in the bottom strip need.
+    pub fn frame(&mut self, title: &str, note: &str, foot: &str, room: i32) {
+        self.p.canvas.clip(None);
+        let (w, h, edge) = (self.p.canvas.w, self.p.canvas.h, self.border());
+        let ((top, end), (left, right)) = (self.p.body, self.sides());
+        let line = self.px(1);
+        if top > 0 {
+            self.p.canvas.fill(rect(edge, top - line, w - edge * 2, line), self.c(K::CLine));
+            let b = self.v(K::ButtonH);
+            let x = right.max(w - self.px(12)) - b;
+            let x = x.min(w - edge - b);
+            self.glyph(I_CLOSE, x, top / 2, true, Act::Close);
+            let n = self.p.canvas.width(NORMAL, note);
+            let at = x - self.v(K::ButtonPad) - n;
+            self.say(NORMAL, note, at, top / 2, at + n + 2, K::CLabel);
+            self.say(TITLE, title, left, top / 2, at, K::CText);
         }
-        self.p.canvas.outline(rect(0, 0, w, h), self.px(8), 1, 0x4A4F59);
+        if end < h {
+            self.p.canvas.fill(rect(edge, end, w - edge * 2, line), self.c(K::CLine));
+            self.say(SMALL, foot, left, self.foot(), right - room, K::CLabel);
+        }
+        let view = end - top;
+        if self.p.tall > view && view > 0 {
+            let long = (view * view / self.p.tall).max(self.px(24)).min(view);
+            let at = top + (view - long) * self.p.scroll / (self.p.tall - view);
+            self.p.canvas.round(rect(w - edge - self.px(5), at + 2, self.px(4), long - 4), self.px(2), self.c(K::CControl));
+        }
     }
 
     fn settings(&mut self, cfg: &Config) {
-        let w = self.p.canvas.w;
-        let left = self.px(20);
+        let (left, right) = self.sides();
+        let row = self.v(K::PopRow);
         let start = self.p.body.0 - self.p.scroll;
-        let mut mid = start + self.px(30);
-        let choice = |pen: &mut Self, x: i32, name: &str, all: &[(&str, bool, Act)]| pen.choice(x, mid, name, all);
+        let (mut x, mut mid) = (left, start + self.v(K::PopTop) + row / 2);
         let e = cfg.every;
-        let x = choice(self, left, "Update every", &[("1 s", e == 1, Act::Every(1)), ("2 s", e == 2, Act::Every(2)), ("5 s", e == 5, Act::Every(5)), ("10 s", e == 10, Act::Every(10))]);
-        choice(self, x, "Temperatures in", &[("°C", !cfg.fahrenheit, Act::Fahrenheit(false)), ("°F", cfg.fahrenheit, Act::Fahrenheit(true))]);
-        mid += self.px(38);
-        let x = self.check(left, mid, "Pause while an app is full screen", cfg.pause, Act::Pause);
-        self.check(x, mid, "Animations", cfg.animate, Act::Animate);
-        mid += self.px(20);
+        self.choice(&mut x, &mut mid, "Update every", &[("1 s", e == 1, Act::Every(1)), ("2 s", e == 2, Act::Every(2)), ("5 s", e == 5, Act::Every(5)), ("10 s", e == 10, Act::Every(10))]);
+        self.choice(&mut x, &mut mid, "Temperatures in", &[("°C", !cfg.fahrenheit, Act::Fahrenheit(false)), ("°F", cfg.fahrenheit, Act::Fahrenheit(true))]);
+        (x, mid) = (left, mid + row);
+        for (label, on, act) in [("Pause while an app is full screen", cfg.pause, Act::Pause), ("Animations", cfg.animate, Act::Animate)] {
+            let need = self.check_width(label);
+            self.wrap(&mut x, &mut mid, left, right, need);
+            x = self.check(x, mid, label, on, act);
+        }
+        let (tick, art, gap) = (self.v(K::CheckSize), self.v(K::IconPopup), self.v(K::IconGap));
+        let name_at = left + tick + gap + art + gap;
+        let names = cfg.list.iter().map(|s| self.p.canvas.width(NORMAL, kind(s.id).name)).max().unwrap_or(0);
+        let parts_at = name_at + names + self.v(K::ButtonPad) * 2;
+        let b = self.v(K::ButtonH);
+        // Every row keeps the same room at its end, so the buttons line up.
+        let ends = right - b * 2 - self.button_width("Move right") - self.v(K::ButtonGap);
         for (name, side) in [("Left side", Side::Left), ("Middle", Side::Middle), ("Right side", Side::Right)] {
             if !cfg.list.iter().any(|s| s.side == side) { continue }
-            self.p.canvas.text(SMALL, name, rect(left, mid + self.px(8), w, self.px(26)), DIM);
-            mid += self.px(52);
+            mid += row / 2 + self.v(K::PopSection) + self.p.canvas.height(SMALL) / 2;
+            self.say(SMALL, name, left, mid, right, K::CLabel);
+            mid += self.p.canvas.height(SMALL) / 2 + row / 2;
             for s in cfg.list.iter().filter(|s| s.side == side) {
                 let k = kind(s.id);
                 self.tick(left, mid, s.on);
-                let ink = if s.on { TEXT } else { 0x8A919C };
-                self.p.canvas.icon(icon(s.id), left + self.px(28), mid - self.px(9), self.px(18), ink);
-                self.p.canvas.text(NORMAL, k.name, rect(left + self.px(56), mid - self.px(16), self.px(130), self.px(32)), ink);
-                self.hit(rect(left - self.px(6), mid - self.px(18), self.px(180), self.px(36)), Act::On(s.id));
-                let mut x = left + self.px(190);
+                let ink = if s.on { self.c(K::CText) } else { self.p.look.faint() };
+                self.p.canvas.icon(icon(s.id), left + tick + gap, mid - art / 2, art, ink);
+                self.p.canvas.text(NORMAL, k.name, rect(name_at, mid, names + 2, 0), ink);
+                self.hit(RECT { left, top: mid - row / 2, right: name_at + names, bottom: mid + row / 2 }, Act::On(s.id));
+                if side != Side::Middle {
+                    self.glyph(I_MORE, right - b, mid, cfg.can_shift(s.id, 1), Act::Shift(s.id, 1));
+                    self.glyph(I_LESS, right - b * 2, mid, cfg.can_shift(s.id, -1), Act::Shift(s.id, -1));
+                    self.button_at(ends, mid, if side == Side::Left { "Move right" } else { "Move left" }, false, true, Act::OtherSide(s.id));
+                }
+                let mut x = parts_at;
                 for (n, part) in k.parts.iter().enumerate() {
+                    let need = self.check_width(part);
+                    self.wrap(&mut x, &mut mid, parts_at, ends, need);
                     x = self.check(x, mid, part, s.has(1 << n), Act::Part(s.id, 1 << n));
                 }
                 for (n, (name, least, most, _)) in k.steps.iter().enumerate() {
-                    let (v, b) = (s.steps[n], self.px(28));
-                    let wide = self.p.canvas.width(NORMAL, name);
-                    self.p.canvas.text(NORMAL, name, rect(x, mid - self.px(16), wide + 2, self.px(32)), TEXT);
-                    x += wide + self.px(6);
-                    self.glyph(I_MINUS, rect(x, mid - b / 2, b, b), v > *least, Act::Step(s.id, n, -1));
-                    let t = v.to_string();
-                    self.p.canvas.text(NORMAL, &t, rect(x + b + (self.px(16) - self.p.canvas.width(NORMAL, &t)) / 2, mid - self.px(16), self.px(20), self.px(32)), TEXT);
-                    self.glyph(I_PLUS, rect(x + b + self.px(16), mid - b / 2, b, b), v < *most, Act::Step(s.id, n, 1));
-                    x += b * 2 + self.px(36);
+                    let digit = self.p.canvas.width(NORMAL, "8") * 2;
+                    let need = self.p.canvas.width(NORMAL, name) + gap + b * 2 + digit;
+                    self.wrap(&mut x, &mut mid, parts_at, ends, need);
+                    x += self.say(NORMAL, name, x, mid, right, K::CText) + gap;
+                    let t = s.steps[n].to_string();
+                    x = self.glyph(I_MINUS, x, mid, s.steps[n] > *least, Act::Step(s.id, n, -1));
+                    self.say(NORMAL, &t, x + (digit - self.p.canvas.width(NORMAL, &t)) / 2, mid, right, K::CText);
+                    x = self.glyph(I_PLUS, x + digit, mid, s.steps[n] < *most, Act::Step(s.id, n, 1)) + self.v(K::ButtonPad);
                 }
-                if side != Side::Middle {
-                    let (b, half) = (self.px(32), self.px(16));
-                    let right = w - self.px(20);
-                    self.glyph(I_MORE, rect(right - b, mid - half, b, b), cfg.can_shift(s.id, 1), Act::Shift(s.id, 1));
-                    self.glyph(I_LESS, rect(right - b * 2, mid - half, b, b), cfg.can_shift(s.id, -1), Act::Shift(s.id, -1));
-                    let label = if side == Side::Left { "Move right" } else { "Move left" };
-                    self.button(rect(right - b * 2 - self.px(96), mid - self.px(15), self.px(90), self.px(30)), label, false, true, Act::OtherSide(s.id));
-                }
-                mid += self.px(38);
+                mid += row;
             }
-            mid -= self.px(20);
+            mid -= row;
         }
-        self.p.tall = mid + self.px(20) - start;
-        self.frame("Dock settings", "", "Right-click an item on the dock to hide it quickly.");
-        let (h, end) = (self.p.canvas.h, self.p.body.1);
-        self.button(rect(w - self.px(152), (end + h - self.px(32)) / 2, self.px(136), self.px(32)), "Restore defaults", false, true, Act::Reset);
+        self.p.tall = mid + row / 2 + self.v(K::PopBottom) - start;
+        let room = self.button_width("Restore defaults") + self.button_width("Looks") + self.v(K::ButtonGap) * 4;
+        self.frame("Dock settings", "", "Right-click an item on the dock to hide it quickly.", room);
+        if self.p.body.1 < self.p.canvas.h {
+            let x = self.button_before(right, self.foot(), "Looks", true, Act::Looks);
+            self.button_before(x, self.foot(), "Restore defaults", true, Act::Reset);
+        }
     }
 
     fn shelf(&mut self, shelf: &crate::store::Shelf) {
-        let w = self.p.canvas.w;
-        let (pad, gap, least, high) = (self.px(20), self.px(14), self.px(124), self.px(128));
-        let across = ((w - pad * 2 + gap) / (least + gap)).max(1);
-        let wide = (w - pad * 2 + gap) / across - gap;
-        let origin = self.p.body.0 - self.p.scroll;
-        self.p.tiles = (0..shelf.list.len() as i32).map(|n| rect(pad + n % across * (wide + gap), pad + n / across * (high + gap), wide, high)).collect();
-        self.p.tall = self.p.tiles.last().map_or(0, |r| r.bottom + pad);
+        let (left, right) = self.sides();
+        let (gap, least, high) = (self.v(K::TileGap), self.v(K::TileW), self.v(K::TileH));
+        let room = right - left;
+        let across = match self.p.look.get(K::TileRow) { 0 => ((room + gap) / (least + gap)).max(1), n => n };
+        let wide = ((room + gap) / across - gap).max(self.px(8));
+        let (top, origin) = (self.v(K::PopTop), self.p.body.0 - self.p.scroll);
+        self.p.tiles = (0..shelf.list.len() as i32).map(|n| rect(left + n % across * (wide + gap), top + n / across * (high + gap), wide, high)).collect();
+        self.p.tall = self.p.tiles.last().map_or(0, |r| r.bottom + self.v(K::PopBottom));
+        let on = |k: K| self.p.look.on(k);
+        let (ticks, closes, icons, names, types) = (on(K::TileTick), on(K::TileClose), on(K::TileIcon), on(K::TileName), on(K::TileType));
+        let (pad, tick, art, x) = (self.v(K::TilePad), self.v(K::CheckSize), self.v(K::IconTile), self.v(K::IconPopup));
+        let (name_h, type_h) = (self.p.canvas.height(NORMAL), self.p.canvas.height(SMALL));
+        let head = if ticks || closes { tick.max(x) } else { 0 };
+        let words = if names { name_h } else { 0 } + if types { type_h } else { 0 };
+        // Low tiles hold everything on one line.
+        let stacked = high >= pad * 2 + head + words;
         for (n, e) in shelf.list.iter().enumerate() {
-            let mut r = self.p.tiles[n];
-            r.top += origin;
-            r.bottom += origin;
+            let r = RECT { top: self.p.tiles[n].top + origin, bottom: self.p.tiles[n].bottom + origin, ..self.p.tiles[n] };
             if r.bottom < self.p.body.0 || r.top > self.p.body.1 { continue }
             let over = matches!(self.p.hover, Some(Act::Tile(i) | Act::Tick(i) | Act::Gone(i)) if i == n);
-            self.p.canvas.round(r, self.px(6), if e.on { 0x2C5478 } else if over { 0x3E444D } else { 0x343941 });
-            if e.on { self.p.canvas.outline(r, self.px(6), self.px(2) - 1, ON) }
+            let q = self.v(K::RoundTile);
+            self.p.canvas.round(r, q, self.c(if e.on { K::CTileOn } else if over { K::CTileHover } else { K::CTile }));
+            if e.on { self.p.canvas.outline(r, q, self.border().max(1), self.c(K::COn)) }
             self.hit(r, Act::Tile(n));
-            self.tick(r.left + self.px(12), r.top + self.px(20), e.on);
-            self.hit(rect(r.left + self.px(4), r.top + self.px(4), self.px(32), self.px(32)), Act::Tick(n));
-            let art = match &e.thing { Thing::File(_) => I_FILE, t if t.is_link() => I_LINK, _ => I_WORDS };
-            self.p.canvas.icon(art, r.left + self.px(12), r.top + self.px(48), self.px(24), LINE);
-            let line = |y: i32| RECT { left: r.left + self.px(12), top: r.top + y, right: r.right - self.px(10), bottom: r.top + y + self.px(20) };
-            self.p.canvas.text(NORMAL, e.thing.name(), line(self.px(80)), TEXT);
-            self.p.canvas.text(SMALL, &e.thing.note(), line(self.px(99)), 0xC3CAD5);
-            self.glyph(I_CLOSE, rect(r.right - self.px(36), r.top + self.px(4), self.px(32), self.px(32)), true, Act::Gone(n));
+            let kind_of = match &e.thing { Thing::File(_) => I_FILE, t if t.is_link() => I_LINK, _ => I_WORDS };
+            let (mut a, mut b) = (r.left + pad, r.right - pad);
+            let line = if stacked { r.top + pad + head / 2 } else { (r.top + r.bottom) / 2 };
+            // Buttons in the corners take the whole corner, so they are easy to hit.
+            let corner = RECT { bottom: if stacked { r.top + pad * 3 / 2 + head } else { r.bottom }, ..r };
+            if closes {
+                let c = RECT { left: b - x - pad / 2, ..corner };
+                if self.p.hover == Some(Act::Gone(n)) { self.p.canvas.round(rect(b - x - pad / 3, line - x / 2 - pad / 3, x + pad / 3 * 2, x + pad / 3 * 2), self.v(K::RoundButton), self.c(K::CButtonHover)) }
+                self.p.canvas.icon(I_CLOSE, b - x, line - x / 2, x, self.c(K::CIcon));
+                self.hit(c, Act::Gone(n));
+                b -= x + pad / 2;
+            }
+            if ticks {
+                self.tick(a, line, e.on);
+                self.hit(RECT { right: a + tick + pad / 2, ..corner }, Act::Tick(n));
+                a += tick + self.v(K::IconGap);
+            }
+            if stacked {
+                let mut foot = r.bottom - pad;
+                (a, b) = (r.left + pad, r.right - pad / 2);
+                if types { self.say(SMALL, &e.thing.note(), a, foot - type_h / 2, b, K::CLabel); foot -= type_h }
+                if names { self.say(NORMAL, e.thing.name(), a, foot - name_h / 2, b, K::CText); foot -= name_h }
+                let (from, gap) = (r.top + pad + head, self.px(4));
+                if icons && foot - from >= art { self.p.canvas.icon(kind_of, a, foot - art - ((foot - from - art) / 2).min(gap), art, self.c(K::CIcon)) }
+            } else {
+                let art = art.min(r.bottom - r.top - 2);
+                if icons { self.p.canvas.icon(kind_of, a, line - art / 2, art, self.c(K::CIcon)); a += art + self.v(K::IconGap) }
+                if types {
+                    let note = e.thing.note();
+                    let w = self.p.canvas.width(SMALL, &note);
+                    // The name matters more, so the type shows only where there is room for both.
+                    if b - a - w > self.px(60) || !names { self.say(SMALL, &note, b - w, line, b + 2, K::CLabel); b -= w + self.v(K::IconGap) }
+                }
+                if names { self.say(NORMAL, e.thing.name(), a, line, b, K::CText); }
+            }
         }
         if shelf.list.is_empty() {
             let s = "Nothing here yet. Drag files or text onto the Shelf.";
             let n = self.p.canvas.width(NORMAL, s);
-            self.p.canvas.text(NORMAL, s, rect((w - n) / 2, self.p.body.0 + self.px(40), n + 2, self.px(30)), 0xC3CAD5);
+            self.say(NORMAL, s, ((left + right - n) / 2).max(left), self.p.body.0 + top + name_h, right, K::CLabel);
         }
         if let Some((b, _)) = &self.p.boxing {
             let b = RECT { top: b.top + origin, bottom: b.bottom + origin, ..*b };
-            self.p.canvas.outline(b, 0, 1, ON);
+            self.p.canvas.outline(b, 0, self.px(1), self.c(K::COn));
         }
         let (n, k) = (shelf.list.len(), shelf.selected());
         let note = if k > 0 { format!("{k} of {n} selected") } else if n == 1 { "1 item".into() } else { format!("{n} items") };
-        self.frame("Shelf", &note, "Ctrl or Shift click, drag a box, or press Ctrl+A. Right-click an item for its menu.");
-        let y = (self.p.body.1 + self.p.canvas.h - self.px(32)) / 2;
-        self.button(rect(w - self.px(180), y, self.px(76), self.px(32)), "Copy", false, k > 0, Act::Copy);
-        self.button(rect(w - self.px(98), y, self.px(82), self.px(32)), "Remove", false, k > 0, Act::Remove);
+        let need = self.button_width("Copy") + self.button_width("Remove") + self.v(K::ButtonGap) * 4;
+        self.frame("Shelf", &note, "Ctrl or Shift click, drag a box, or press Ctrl+A. Right-click an item for its menu.", need);
+        if self.p.body.1 < self.p.canvas.h {
+            let x = self.button_before(right, self.foot(), "Remove", k > 0, Act::Remove);
+            self.button_before(x, self.foot(), "Copy", k > 0, Act::Copy);
+        }
     }
 }
 
@@ -364,51 +466,81 @@ fn ceiling(bits: f32) -> f32 {
 fn ago(s: usize) -> String { if s < 120 { format!("{s} s ago") } else { format!("{} min ago", (s + 30) / 60) } }
 
 impl Pen<'_> {
-    fn heading(&mut self, y: &mut i32, s: &str) {
-        self.p.canvas.text(HEAD, s, rect(self.px(20), *y, self.p.canvas.w, self.px(30)), TEXT);
-        *y += self.px(32);
+    pub fn heading(&mut self, y: &mut i32, s: &str) {
+        let h = self.p.canvas.height(HEAD);
+        let (left, right) = self.sides();
+        self.say(HEAD, s, left, *y + h / 2, right, K::CText);
+        *y += h + self.v(K::PopSection) * 2 / 3;
     }
 
     fn rows(&mut self, y: &mut i32, rows: &[Row]) {
-        let (left, right, high) = (self.px(20), self.p.canvas.w - self.px(20), self.px(46));
+        let (left, right) = self.sides();
+        let (name_h, note_h) = (self.p.canvas.height(NORMAL), self.p.canvas.height(SMALL));
+        let high = self.v(K::PopRowTall).max(name_h);
+        let two = high >= name_h + note_h;
+        let (art, gap) = (self.v(K::IconPopup), self.v(K::IconGap));
+        let values = rows.iter().map(|r| self.p.canvas.width(NORMAL, &r.value)).max().unwrap_or(0);
+        let on_dock = if rows.iter().any(|r| r.dock.is_some()) { self.check_width("On dock") + self.v(K::ButtonPad) * 2 } else { 0 };
+        let end = right - values - on_dock - self.v(K::ButtonPad);
         for r in rows {
-            let (c, x) = (&self.p.canvas, left + self.px(30));
-            c.icon(r.icon, left, *y + self.px(13), self.px(19), LINE);
-            c.text(NORMAL, &r.name, RECT { left: x, top: *y + self.px(4), right: right - self.px(200), bottom: *y + self.px(24) }, TEXT);
-            c.text(SMALL, &r.note, RECT { left: x, top: *y + self.px(23), right: right - self.px(200), bottom: *y + self.px(42) }, DIM);
-            let wide = c.width(NORMAL, &r.value);
-            c.text(NORMAL, &r.value, rect(right - wide, *y, wide + 2, high), if r.hot { HOT } else { TEXT });
+            let (x, mid) = (left + art + gap, *y + high / 2);
+            self.p.canvas.icon(r.icon, left, mid - art / 2, art, self.c(K::CIcon));
+            if two && !r.note.is_empty() {
+                self.say(NORMAL, &r.name, x, mid - note_h / 2, end, K::CText);
+                self.say(SMALL, &r.note, x, mid + name_h / 2, end, K::CLabel);
+            } else {
+                let n = self.say(NORMAL, &r.name, x, mid, end, K::CText);
+                self.say(SMALL, &r.note, x + n + gap * 2, mid, end, K::CLabel);
+            }
+            self.say(NORMAL, &r.value, right - self.p.canvas.width(NORMAL, &r.value), mid, right + 2, if r.hot { K::CHot } else { K::CText });
             if let Some((id, bit, on)) = r.dock {
-                self.check(right - self.px(180), *y + high / 2, "On dock", on, Act::Part(id, bit));
+                self.check(right - values - on_dock, mid, "On dock", on, Act::Part(id, bit));
             }
             *y += high;
         }
     }
 
     fn facts(&mut self, y: &mut i32, all: &[(&str, String)]) {
-        let (left, wide) = (self.px(20), (self.p.canvas.w - self.px(40)) / 4);
+        if !self.p.look.on(K::ShowFacts) { return }
+        let ((left, right), gap) = (self.sides(), self.v(K::ButtonPad));
+        // Fewer columns when a value would be cut short.
+        let need = all.iter().map(|(n, v)| self.p.canvas.width(SMALL, n).max(self.p.canvas.width(HEAD, v))).max().unwrap_or(1) + gap;
+        let cols = self.p.look.get(K::FactCols).min((right - left + gap) / need.max(1)).max(1);
+        let (wide, name_h, value_h) = ((right - left) / cols, self.p.canvas.height(SMALL), self.p.canvas.height(HEAD));
+        let high = name_h + value_h + self.v(K::PopSection);
         for (n, (name, value)) in all.iter().enumerate() {
-            let (x, y) = (left + (n as i32 % 4) * wide, *y + (n as i32 / 4) * self.px(52));
-            self.p.canvas.text(SMALL, name, rect(x, y, wide - self.px(8), self.px(20)), DIM);
-            self.p.canvas.text(HEAD, value, rect(x, y + self.px(20), wide - self.px(8), self.px(24)), TEXT);
+            let (x, y) = (left + n as i32 % cols * wide, *y + n as i32 / cols * high);
+            self.say(SMALL, name, x, y + name_h / 2, x + wide, K::CLabel);
+            self.say(HEAD, value, x, y + name_h + value_h / 2, x + wide, K::CText);
         }
-        *y += (all.len() as i32 + 3) / 4 * self.px(52) + self.px(8);
+        *y += (all.len() as i32 + cols - 1) / cols * high + self.v(K::PopSection) / 2;
+    }
+
+    fn temperatures(&mut self, y: &mut i32, rows: &[Row]) {
+        if !self.p.look.on(K::ShowTemps) { return }
+        self.heading(y, "Temperature");
+        self.rows(y, rows);
+        *y += self.v(K::PopSection);
     }
 
     /// `step` is the time between readings in seconds, and `say` writes a value out.
     fn graph(&mut self, y: &mut i32, name: &str, past: &Past, top: f32, step: usize, say: impl Fn(f32) -> String) {
-        let r = rect(self.px(20), *y + self.px(24), self.p.canvas.w - self.px(40), self.px(110));
+        self.p.plot = RECT::default();
+        if !self.p.look.on(K::GraphH) { return }
+        let ((left, right), line) = (self.sides(), self.p.canvas.height(SMALL) + self.px(2));
+        let r = rect(left, *y + line, right - left, self.v(K::GraphH));
         self.p.plot = r;
+        let (dim, ink, on) = (self.c(K::CLabel), self.c(K::CText), self.c(K::COn));
         let (c, v) = (&self.p.canvas, past.list());
         let last = Past::LEN - 1;
         // The newest reading is always at the right edge.
         let value = |n: usize| v.get((n + v.len()).checked_sub(Past::LEN)?).copied();
         let high = say(top);
-        c.text(SMALL, name, rect(r.left, *y, self.px(200), self.px(22)), DIM);
+        c.text(SMALL, name, rect(r.left, *y, right - left, line), dim);
         let n = c.width(SMALL, &high);
-        c.text(SMALL, &high, rect(r.right - n, *y, n + 2, self.px(22)), DIM);
-        for y in [r.top, (r.top + r.bottom) / 2, r.bottom - 1] { c.fill(rect(r.left, y, r.right - r.left, 1), RULE) }
-        if v.len() > 1 { c.graph(r, self.px(2) as f32, ON, |x| {
+        c.text(SMALL, &high, rect(r.right - n, *y, n + 2, line), dim);
+        for y in [r.top, (r.top + r.bottom) / 2, r.bottom - 1] { c.fill(rect(r.left, y, r.right - r.left, 1), self.c(K::CLine)) }
+        if v.len() > 1 { c.graph(r, self.v(K::GraphLine) as f32, on, |x| {
             let p = x.clamp(0.0, 1.0) * last as f32;
             let (a, b) = (value(p as usize)?, value((p as usize + 1).min(last))?);
             Some(((a + (b - a) * p.fract()) / top).clamp(0.0, 1.0))
@@ -416,35 +548,35 @@ impl Pen<'_> {
         if v.len() < 2 {
             let s = "The graph starts at the second reading";
             let n = c.width(SMALL, s);
-            c.text(SMALL, s, rect((r.left + r.right - n) / 2, r.top, n + 2, (r.bottom - r.top) / 2), DIM);
+            c.text(SMALL, s, rect((r.left + r.right - n) / 2, r.top, n + 2, (r.bottom - r.top) / 2), dim);
         }
         let foot = r.bottom + self.px(2);
         let near = self.p.point.map(|x| (((x - r.left) * last as i32 + (r.right - r.left) / 2) / (r.right - r.left).max(1)).clamp(0, last as i32) as usize);
         match near.and_then(|n| Some((n, value(n)?))) {
             Some((n, v)) => {
                 let x = r.left + (r.right - r.left - 1) * n as i32 / last as i32;
-                c.fill(rect(x, r.top, 1, r.bottom - r.top), DIM);
+                c.fill(rect(x, r.top, 1, r.bottom - r.top), dim);
                 let at = r.bottom - 1 - ((r.bottom - r.top - 2) as f32 * (v / top).clamp(0.0, 1.0)) as i32;
-                let dot = self.px(4);
-                c.round(rect(x - dot, at - dot, dot * 2 + 1, dot * 2 + 1), dot, ON);
+                let dot = self.px(2) + self.v(K::GraphLine);
+                c.round(rect(x - dot, at - dot, dot * 2 + 1, dot * 2 + 1), dot, on);
                 let s = format!("{}, {}", say(v), if n == last { "now".into() } else { ago((last - n) * step) });
                 let wide = c.width(SMALL, &s);
-                c.text(SMALL, &s, rect((x - wide / 2).clamp(r.left, r.right - wide), foot, wide + 2, self.px(20)), TEXT);
+                c.text(SMALL, &s, rect((x - wide / 2).clamp(r.left, (r.right - wide).max(r.left)), foot, wide + 2, line), ink);
             }
             None => {
-                c.text(SMALL, &ago(last * step), rect(r.left, foot, self.px(120), self.px(20)), DIM);
+                c.text(SMALL, &ago(last * step), rect(r.left, foot, right - left, line), dim);
                 let n = c.width(SMALL, "Now");
-                c.text(SMALL, "Now", rect(r.right - n, foot, n + 2, self.px(20)), DIM);
+                c.text(SMALL, "Now", rect(r.right - n, foot, n + 2, line), dim);
             }
         }
-        *y = foot + self.px(32);
+        *y = foot + line + self.v(K::PopSection);
     }
 
     fn page(&mut self, id: Id, a: &App) {
         let (n, past, d, every) = (&a.reader.now, &a.reader.past, &a.detail, a.cfg.every as usize);
         let shown = |id: Id, bit: u8| a.cfg.list.iter().any(|s| s.id == id && s.has(bit));
         let start = self.p.body.0 - self.p.scroll;
-        let mut y = start + self.px(14);
+        let mut y = start + self.v(K::PopTop);
         let percent = |v: f32| format!("{v:.0}%");
         let or = |v: Option<u32>| v.map_or("No reading".into(), |v| format!("{v}%"));
         let temp = |icon, name: &str, note: &str, t: Option<i32>, dock| Row {
@@ -464,37 +596,36 @@ impl Pen<'_> {
                 self.graph(&mut y, "Use", &past.cpu, 100.0, every, percent);
                 let up = unsafe { GetTickCount64() } / 60_000;
                 self.facts(&mut y, &[("Use", or(n.cpu)), ("Processes", d.processes.to_string()), ("Up time", format!("{} h {} min", up / 60, up % 60)), ("Fan", d.fan.map_or("No reading".into(), |f| format!("{f} rpm")))]);
-                self.heading(&mut y, "Temperature");
-                self.rows(&mut y, &[cpu()]);
+                self.temperatures(&mut y, &[cpu()]);
                 let list = programs(d.most_cpu(), &|p| format!("{:.1}%", p.cpu));
-                y += self.px(8);
-                self.heading(&mut y, "Using the most");
-                self.rows(&mut y, &list);
-                // Room for five, so the window doesn't need scrolling once they are known.
-                y += self.px(46) * (5 - list.len() as i32);
+                if self.p.look.on(K::ShowApps) {
+                    self.heading(&mut y, "Using the most");
+                    self.rows(&mut y, &list);
+                    // Room for five, so the window doesn't change size once they are known.
+                    y += self.v(K::PopRowTall).max(self.p.canvas.height(NORMAL)) * (5 - list.len() as i32);
+                }
             }
             Id::Ram => {
                 let mut m = MEMORYSTATUSEX { dwLength: size_of::<MEMORYSTATUSEX>() as u32, ..Default::default() };
                 unsafe { let _ = GlobalMemoryStatusEx(&mut m); }
                 self.graph(&mut y, "Use", &past.ram, 100.0, every, percent);
                 self.facts(&mut y, &[("Use", or(Some(n.ram))), ("Used", size(n.ram_used)), ("Free", size(m.ullAvailPhys)), ("Total", size(m.ullTotalPhys))]);
-                self.heading(&mut y, "Using the most");
-                self.rows(&mut y, &programs(d.most_memory(), &|p| size(p.memory)));
-                y += self.px(8);
-                self.heading(&mut y, "Temperature");
-                self.rows(&mut y, &[ram()]);
+                if self.p.look.on(K::ShowApps) {
+                    self.heading(&mut y, "Using the most");
+                    self.rows(&mut y, &programs(d.most_memory(), &|p| size(p.memory)));
+                    y += self.v(K::PopSection);
+                }
+                self.temperatures(&mut y, &[ram()]);
             }
             Id::Gpu => {
                 self.graph(&mut y, "Use", &past.gpu, 100.0, every, percent);
                 self.facts(&mut y, &[("Use", or(n.gpu)), ("Memory used", size(d.gpu_memory))]);
-                self.heading(&mut y, "Temperature");
-                self.rows(&mut y, &[Row { note: d.gpu_name.clone().unwrap_or_default(), ..gpu() }]);
+                self.temperatures(&mut y, &[Row { note: d.gpu_name.clone().unwrap_or_default(), ..gpu() }]);
             }
             Id::Ssd => {
                 self.graph(&mut y, "Active time", &past.ssd, 100.0, every, percent);
                 self.facts(&mut y, &[("Active", or(n.ssd)), ("Reading", size(n.ssd_read) + "/s"), ("Writing", size(n.ssd_write) + "/s"), ("Free on C:", d.free.map_or("No reading".into(), |f| size(f.0)))]);
-                self.heading(&mut y, "Temperature");
-                self.rows(&mut y, &[ssd()]);
+                self.temperatures(&mut y, &[ssd()]);
             }
             Id::Battery => {
                 self.graph(&mut y, "Charge", &past.battery, 100.0, 60, percent);
@@ -505,8 +636,7 @@ impl Pen<'_> {
                 if let Some(w) = d.battery.milliwatts.filter(|w| *w != 0) { all.push((if w > 0 { "Charging at" } else { "Using" }, format!("{:.1} W", w.abs() as f32 / 1000.0))) }
                 if d.battery.cycles > 0 { all.push(("Charge cycles", d.battery.cycles.to_string())) }
                 self.facts(&mut y, &all);
-                self.heading(&mut y, "Temperature");
-                self.rows(&mut y, &[cell()]);
+                self.temperatures(&mut y, &[cell()]);
                 button = "Open battery settings";
             }
             Id::Up | Id::Down | Id::Net => {
@@ -526,27 +656,27 @@ impl Pen<'_> {
                 all.extend(d.zones.iter().map(|(z, t)| temp(icon(Id::Temps), "System", &format!("Windows temperature zone {z}"), Some(*t), None)));
                 all.extend([ram(), cell()]);
                 self.rows(&mut y, &all);
-                y += self.px(8);
+                y += self.v(K::PopSection);
                 self.heading(&mut y, "Temperature settings");
-                let left = self.px(20);
+                let ((left, _), row) = (self.sides(), self.v(K::PopRow));
                 let (e, w, f) = (a.cfg.every, a.cfg.warn, a.cfg.fahrenheit);
-                y += self.px(18);
-                let x = self.choice(left, y, "Unit", &[("°C", !f, Act::Fahrenheit(false)), ("°F", f, Act::Fahrenheit(true))]);
-                self.choice(x, y, "Update every", &[("1 s", e == 1, Act::Every(1)), ("2 s", e == 2, Act::Every(2)), ("5 s", e == 5, Act::Every(5)), ("10 s", e == 10, Act::Every(10))]);
-                y += self.px(38);
-                self.choice(left, y, "Turn icons orange at", &[("Never", w == 0, Act::Warn(0)), (&a.degrees(70), w == 70, Act::Warn(70)), (&a.degrees(85), w == 85, Act::Warn(85)), (&a.degrees(95), w == 95, Act::Warn(95))]);
-                y += self.px(34);
+                y += row / 2;
+                let mut x = left;
+                self.choice(&mut x, &mut y, "Unit", &[("°C", !f, Act::Fahrenheit(false)), ("°F", f, Act::Fahrenheit(true))]);
+                self.choice(&mut x, &mut y, "Update every", &[("1 s", e == 1, Act::Every(1)), ("2 s", e == 2, Act::Every(2)), ("5 s", e == 5, Act::Every(5)), ("10 s", e == 10, Act::Every(10))]);
+                (x, y) = (left, y + row);
+                self.choice(&mut x, &mut y, "Turn icons orange at", &[("Never", w == 0, Act::Warn(0)), (&a.degrees(70), w == 70, Act::Warn(70)), (&a.degrees(85), w == 85, Act::Warn(85)), (&a.degrees(95), w == 95, Act::Warn(95))]);
+                y += row;
                 let high = shown(Id::Temps, 1);
                 self.check(left, y, "Show the highest reading beside the thermometer", high, Act::Part(Id::Temps, 1));
-                y += self.px(14);
+                y += row / 2;
                 button = "Copy readings";
             }
         }
-        self.p.tall = y + self.px(8) - start;
-        self.frame(title, "", &note);
-        let (w, h, end) = (self.p.canvas.w, self.p.canvas.h, self.p.body.1);
-        let wide = self.p.canvas.width(NORMAL, button) + self.px(28);
-        self.button(rect(w - self.px(16) - wide, (end + h - self.px(32)) / 2, wide, self.px(32)), button, false, able, Act::Foot(id));
+        self.p.tall = y + self.v(K::PopBottom) - start;
+        let room = self.button_width(button) + self.v(K::ButtonPad);
+        self.frame(title, "", &note, room);
+        if self.p.body.1 < self.p.canvas.h { self.button_before(self.sides().1, self.foot(), button, able, Act::Foot(id)); }
     }
 }
 
@@ -568,21 +698,80 @@ fn foot(id: Id) {
 }
 
 impl App {
+    pub fn look(&self, v: View) -> Look { v.win().map_or_else(|| self.looks.all().clone(), |w| self.looks.look(w)) }
+
+    /// Where a window goes: under the bar, kept on the screen.
+    pub fn window_place(&self, view: View, l: &Look) -> RECT {
+        let mut top = RECT::default();
+        let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
+        unsafe {
+            let _ = GetWindowRect(self.hwnd, &mut top);
+            let _ = GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTOPRIMARY), &mut m);
+        }
+        let s = m.rcMonitor;
+        let v = |k: K| self.px(l.get(k));
+        let (w, h) = match view { View::Shelf => (v(K::ShelfW), v(K::ShelfH)), View::Settings | View::Looks => (v(K::SetW), v(K::SetH)), View::Page(_) => (v(K::PageW), v(K::PageH)) };
+        // The Looks window leaves room for the window it changes, as long as it stays usable itself.
+        let w = if view == View::Looks { w.min((s.right - s.left - w - v(K::PopSide) * 3).max(w * 2 / 3)) } else { w };
+        let (w, y) = (w.min(s.right - s.left), top.bottom + v(K::PopDistance));
+        let h = h.min(s.bottom - y - self.px(4)).max(self.px(80));
+        let side = v(K::PopSide).min(s.right - s.left - w);
+        // The Shelf is in the middle, but makes way for the Looks window on the left.
+        let x = match view { View::Shelf if self.editor.is_none() => (s.left + s.right - w) / 2, View::Looks => s.left + side, _ => s.right - w - side };
+        rect(x, y, w, h)
+    }
+
+    /// Gives a window the place, fonts and size its look asks for. `tall` is for windows that are only as tall as what they hold.
+    pub fn shape(&self, p: &mut Popup, tall: Option<i32>) {
+        let mut r = self.window_place(p.view, &p.look);
+        if let Some(t) = tall { r.bottom = r.bottom.min(r.top + t.max(self.px(40))) }
+        let (w, h, f) = (r.right - r.left, r.bottom - r.top, fonts(&p.look));
+        if (p.canvas.w, p.canvas.h) != (w, h) || p.fonts != f {
+            if let Some(c) = Canvas::new(w, h, self.dpi, &f.0, &f.1) { (p.canvas, p.fonts) = (c, f) }
+        }
+        p.place = r;
+    }
+
+    /// Puts a drawn window and its shadow on the screen.
+    pub fn show(&self, p: &mut Popup) {
+        let r = RECT { right: p.place.left + p.canvas.w, bottom: p.place.top + p.canvas.h, ..p.place };
+        layer::show(p.hwnd, &p.canvas, Some((r.left, r.top)), p.canvas.w, p.canvas.h);
+        if p.shadow.as_ref().is_none_or(|s| s.0 != r) {
+            p.shadow = Shadow::around(Some(p.hwnd), r, self.px(p.look.get(K::RoundPopup)), self.px(p.look.get(K::ShadowPopup)), p.look.colour(K::CShadow)).map(|s| (r, s));
+        }
+    }
+
     pub fn draw_popup(&mut self) {
         let Some(mut p) = self.popup.take() else { return };
-        // A second pass runs only when the content got shorter and the scroll position no longer fits.
-        for _ in 0..2 {
-            p.body = (self.px(56), p.canvas.h - self.px(52));
-            p.hits.clear();
-            p.canvas.fill(rect(0, 0, p.canvas.w, p.canvas.h), FACE);
+        // More passes run only when the content no longer fits the scroll position, or a page the window's height.
+        for _ in 0..4 {
             let mut pen = Pen { p: &mut p, dpi: self.dpi as i32 };
-            match pen.p.view { View::Shelf => pen.shelf(&self.shelf), View::Settings => pen.settings(&self.cfg), View::Page(id) => pen.page(id, self) }
+            pen.begin();
+            match pen.p.view { View::Shelf => pen.shelf(&self.shelf), View::Settings => pen.settings(&self.cfg), View::Page(id) => pen.page(id, self), View::Looks => {} }
+            if let View::Page(_) = p.view {
+                let was = p.canvas.h;
+                let strips = self.px(p.look.get(K::PopHeader)) + self.px(p.look.get(K::PopFooter));
+                let tall = p.tall + strips;
+                self.shape(&mut p, Some(tall));
+                if p.canvas.h != was { continue }
+            }
             let most = (p.tall - (p.body.1 - p.body.0)).max(0);
             if p.scroll <= most { break }
             p.scroll = most;
         }
-        unsafe { let _ = InvalidateRect(Some(p.hwnd), None, false); }
+        self.show(&mut p);
         self.popup = Some(p);
+    }
+
+    /// Redraws the open window after a value changed.
+    pub fn reshape_popup(&mut self) {
+        let Some(mut p) = self.popup.take() else { return };
+        p.look = self.look(p.view);
+        p.shadow = None;
+        layer::glass(p.hwnd, p.look.on(K::Glass), p.look.get(K::RoundPopup) > 0);
+        self.shape(&mut p, None);
+        self.popup = Some(p);
+        self.draw_popup();
     }
 
     fn act(&mut self, act: Act, ctrl: bool, shift: bool) {
@@ -593,7 +782,7 @@ impl App {
             Act::Gone(n) if n < self.shelf.list.len() => { self.shelf.remove(n); return self.shelf_changed(); }
             Act::Remove => { self.shelf.remove_selected(); return self.shelf_changed(); }
             Act::Copy => { let t = self.shelf.chosen(); self.copy_things(&t); }
-            Act::Tile(_) | Act::Tick(_) | Act::Gone(_) | Act::Foot(_) => {}
+            Act::Tile(_) | Act::Tick(_) | Act::Gone(_) | Act::Foot(_) | Act::Looks | Act::Edit(_) => {}
             _ => {
                 match act {
                     Act::Every(n) => { self.cfg.every = n; self.timer(); }
@@ -624,18 +813,30 @@ impl App {
 
 impl Popup {
     pub fn view(&self) -> View { self.view }
-    fn find(&self, x: i32, y: i32) -> Option<Act> {
-        self.hits.iter().rev().find(|(r, _)| inside(r, x, y)).map(|h| h.1)
+    pub fn place(&self) -> RECT { self.place }
+    pub fn find(&self, x: i32, y: i32, touch: i32) -> Option<Act> {
+        if let Some(h) = self.hits.iter().rev().find(|(r, _)| inside(r, x, y)) { return Some(h.1) }
+        // Then the nearest one whose touch area reaches this far.
+        let far = |r: &RECT| {
+            let gap = |v: i32, a: i32, b: i32| { let grow = ((touch - (b - a)) / 2).max(0); let d = (a - v).max(v - b + 1).max(0); (d <= grow).then_some(d) };
+            Some(gap(x, r.left, r.right)?.max(gap(y, r.top, r.bottom)?))
+        };
+        self.hits.iter().filter_map(|(r, a)| Some((far(r)?, a))).min_by_key(|h| h.0).map(|h| *h.1)
     }
 }
 
-fn key(k: VIRTUAL_KEY) -> bool {
+pub fn track(hwnd: HWND) {
+    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+    unsafe { let _ = TrackMouseEvent(&mut t); }
+}
+
+pub fn key(k: VIRTUAL_KEY) -> bool {
     unsafe { GetKeyState(k.0 as i32) < 0 }
 }
 
 fn moved(hwnd: HWND, x: i32, y: i32) {
     let send = with(|a| {
-        let far = a.px(4);
+        let (far, touch) = (a.px(4), a.px(a.looks.all().get(K::TouchSize)));
         let mut p = a.popup.take()?;
         let mut send = None;
         let mut redraw = false;
@@ -661,12 +862,9 @@ fn moved(hwnd: HWND, x: i32, y: i32) {
                 p.point = over;
                 redraw = true;
             }
-            let h = p.find(x, y);
+            let h = p.find(x, y, touch);
             if h != p.hover {
-                if p.hover.is_none() {
-                    let mut t = TRACKMOUSEEVENT { cbSize: size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
-                    unsafe { let _ = TrackMouseEvent(&mut t); }
-                }
+                if p.hover.is_none() { track(hwnd) }
                 p.hover = h;
                 redraw = true;
             }
@@ -682,15 +880,15 @@ fn moved(hwnd: HWND, x: i32, y: i32) {
     }
 }
 
-fn tile_menu(hwnd: HWND, x: i32, y: i32) {
-    let found = with(|a| match a.popup.as_ref()?.find(x, y)? {
+fn tile_menu(x: i32, y: i32) {
+    let found = with(|a| match a.popup.as_ref()?.find(x, y, 0)? {
         Act::Tile(n) | Act::Tick(n) | Act::Gone(n) => Some((n, a.shelf.list.get(n)?.clone(), a.shelf.selected())),
         _ => None,
     }).flatten();
     let Some((n, e, k)) = found else { return };
     let mut list = vec![(1, "Copy".to_string()), (2, "Remove".to_string())];
     if e.on && k > 1 { list.extend([(3, format!("Copy the {k} selected")), (4, format!("Remove the {k} selected"))]) }
-    let pick = choose(hwnd, &list);
+    let pick = choose(&list);
     with(|a| match pick {
         1 => a.copy_things(&[e.thing]),
         // The list can't have changed place under an open menu unless something was dropped; check anyway.
@@ -703,12 +901,14 @@ fn tile_menu(hwnd: HWND, x: i32, y: i32) {
 
 extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let (x, y) = ((lp.0 & 0xffff) as i16 as i32, (lp.0 >> 16 & 0xffff) as i16 as i32);
+    if with(|a| a.editor.as_ref().is_some_and(|e| e.p.hwnd == hwnd)) == Some(true) { return editor::message(hwnd, msg, wp, lp) }
     match msg {
         WM_LBUTTONDOWN | WM_LBUTTONDBLCLK => {
             unsafe { SetCapture(hwnd); }
             with(|a| {
+                let touch = a.px(a.looks.all().get(K::TouchSize));
                 let Some(p) = &mut a.popup else { return };
-                let act = p.find(x, y);
+                let act = p.find(x, y, touch);
                 p.press = Some((act, x, y));
                 if act.is_none() && p.view == View::Shelf && (p.body.0..p.body.1).contains(&y) {
                     if !key(VK_CONTROL) { a.shelf.none() }
@@ -720,15 +920,17 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
         WM_MOUSEMOVE => moved(hwnd, x, y),
         WM_LBUTTONUP => {
             let act = with(|a| {
+                let touch = a.px(a.looks.all().get(K::TouchSize));
                 let p = a.popup.as_mut()?;
                 let act = p.press.take()?.0;
                 if p.boxing.take().is_some() { a.draw_popup(); return None }
-                act.filter(|act| p.find(x, y) == Some(*act))
+                act.filter(|act| p.find(x, y, touch) == Some(*act))
             }).flatten();
             unsafe { let _ = ReleaseCapture(); }
             match act {
                 Some(Act::Close) => close(),
                 Some(Act::Foot(id)) => foot(id),
+                Some(Act::Looks) => { close(); open(View::Looks) }
                 Some(act) => { with(|a| a.act(act, key(VK_CONTROL), key(VK_SHIFT))); }
                 None => {}
             }
@@ -737,10 +939,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             p.press = None;
             if p.boxing.take().is_some() { a.draw_popup() }
         }); }
-        WM_RBUTTONUP => tile_menu(hwnd, x, y),
+        WM_RBUTTONUP => tile_menu(x, y),
         WM_MOUSELEAVE => { with(|a| { if let Some(p) = &mut a.popup { (p.hover, p.point) = (None, None) } a.draw_popup(); }); }
         WM_MOUSEWHEEL => { with(|a| {
-            let step = -((wp.0 >> 16) as i16 as i32) * a.px(76) / 120;
+            let step = -((wp.0 >> 16) as i16 as i32) * a.px(a.looks.all().get(K::PopRow) * 2) / 120;
             if let Some(p) = &mut a.popup { p.scroll = (p.scroll + step).max(0) }
             a.draw_popup();
         }); }
@@ -761,16 +963,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 }
             });
         }
-        WM_ERASEBKGND => return LRESULT(1),
-        WM_PAINT => unsafe {
-            let mut ps = PAINTSTRUCT::default();
-            let dc = BeginPaint(hwnd, &mut ps);
-            with(|a| if let Some(p) = &a.popup { let _ = BitBlt(dc, 0, 0, p.canvas.w, p.canvas.h, Some(p.canvas.dc), 0, 0, SRCCOPY); });
-            let _ = EndPaint(hwnd, &ps);
-        },
         WM_DESTROY => {
             unsafe { let _ = RevokeDragDrop(hwnd); }
-            with(|a| { a.popup = None; a.shelf.none(); a.detail = Default::default(); });
+            with(|a| { if a.popup.as_ref().is_some_and(|p| p.hwnd != hwnd) { return } a.popup = None; a.shelf.none(); a.detail = Default::default(); a.draw_editor(); });
         }
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
     }

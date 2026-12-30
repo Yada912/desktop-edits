@@ -1,0 +1,146 @@
+{
+ "id": "camera",
+ "title": "Camera",
+ "about": "An idea for later. Only what you have said is decided; the rest is a suggestion.",
+ "columns": [
+  "You start it from",
+  "What it does",
+  "Where things go",
+  "Relies on"
+ ],
+ "nodes": [
+  {
+   "id": "btn",
+   "column": "You start it from",
+   "name": "Dock button",
+   "state": "later",
+   "note": "The dock only opens it."
+  },
+  {
+   "id": "app",
+   "column": "You start it from",
+   "name": "Camera window",
+   "state": "later",
+   "note": "A separate, very light program with its own settings."
+  },
+  {
+   "id": "photo",
+   "column": "What it does",
+   "name": "Photos",
+   "state": "later",
+   "note": "Take a picture with the laptop's camera."
+  },
+  {
+   "id": "video",
+   "column": "What it does",
+   "name": "Video",
+   "state": "later",
+   "note": "My suggestion, not decided."
+  },
+  {
+   "id": "choice",
+   "column": "What it does",
+   "name": "Camera choice",
+   "state": "later",
+   "note": "My suggestion: pick which camera to use."
+  },
+  {
+   "id": "list",
+   "column": "Where things go",
+   "name": "Its own list",
+   "state": "later",
+   "note": "Decided: photos never go to the Shelf."
+  },
+  {
+   "id": "folder",
+   "column": "Where things go",
+   "name": "A folder you choose",
+   "state": "later",
+   "note": "My suggestion, not decided."
+  },
+  {
+   "id": "win",
+   "column": "Relies on",
+   "name": "Windows camera",
+   "state": "later",
+   "note": "The built-in way to reach the camera.",
+   "laptop": true
+  },
+  {
+   "id": "shared",
+   "column": "Relies on",
+   "name": "Drawing code and Looks",
+   "state": "built",
+   "note": "Shared with the dock."
+  },
+  {
+   "id": "recorder",
+   "column": "Relies on",
+   "name": "Recorder's sound code",
+   "state": "planned",
+   "note": "Could be reused if video is wanted."
+  }
+ ],
+ "links": [
+  {
+   "from": "btn",
+   "does": "opens",
+   "to": "app"
+  },
+  {
+   "from": "app",
+   "does": "takes",
+   "to": "photo"
+  },
+  {
+   "from": "app",
+   "does": "may take",
+   "to": "video"
+  },
+  {
+   "from": "app",
+   "does": "may offer",
+   "to": "choice"
+  },
+  {
+   "from": "photo",
+   "does": "goes into",
+   "to": "list"
+  },
+  {
+   "from": "video",
+   "does": "would go into",
+   "to": "list"
+  },
+  {
+   "from": "list",
+   "does": "keeps its files in",
+   "to": "folder"
+  },
+  {
+   "from": "photo",
+   "does": "comes from",
+   "to": "win"
+  },
+  {
+   "from": "video",
+   "does": "comes from",
+   "to": "win"
+  },
+  {
+   "from": "choice",
+   "does": "asks",
+   "to": "win"
+  },
+  {
+   "from": "app",
+   "does": "is drawn with",
+   "to": "shared"
+  },
+  {
+   "from": "video",
+   "does": "could get sound from",
+   "to": "recorder"
+  }
+ ]
+}

@@ -6,13 +6,15 @@ use std::os::windows::process::CommandExt;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering::Relaxed};
 use std::time::{Duration, Instant};
-use windows::core::{w, Result, HSTRING, PCWSTR};
+use windows::core::{w, Result, HSTRING, PCWSTR, PWSTR};
 use windows::Graphics::Imaging::{BitmapPixelFormat, SoftwareBitmap};
 use windows::Media::Ocr::OcrEngine;
 use windows::Security::Cryptography::CryptographicBuffer;
 use windows::Win32::Foundation::{HWND, LPARAM, WPARAM};
 use windows::Win32::Networking::WinHttp::*;
-use windows::Win32::UI::WindowsAndMessaging::PostMessageW;
+use windows::Win32::UI::Controls::Dialogs::*;
+use windows::Win32::UI::HiDpi::{SetProcessDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2};
+use windows::Win32::UI::WindowsAndMessaging::{AllowSetForegroundWindow, CreateWindowExW, GetSystemMetrics, PostMessageW, SM_CXSCREEN, SM_CYSCREEN, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP};
 
 /// Part of a picture, as 32-bit pixels row by row.
 pub struct Picture { pub w: usize, pub h: usize, pub pixels: Vec<u32> }
@@ -25,6 +27,9 @@ pub enum News {
     Down(f32),
     Up(f32),
     SpeedDone { ok: bool },
+    /// The look file the person chose to read or to write.
+    Import(String),
+    Export(String),
 }
 
 /// Sends news to the dock's window. The window takes the box over.
@@ -86,12 +91,47 @@ pub fn test_speed(hwnd: HWND, msg: u32) {
     });
 }
 
+/// Asks for a look file. Windows' own file window loads a lot, so it too belongs to the second copy.
+pub fn pick_file(hwnd: HWND, msg: u32, write: bool) {
+    let hwnd = hwnd.0 as isize;
+    std::thread::spawn(move || {
+        let run = || -> std::io::Result<String> {
+            let c = copy_of_us(if write { "file-to-write" } else { "file-to-read" })?.spawn()?;
+            // Lets the file window come to the front.
+            unsafe { let _ = AllowSetForegroundWindow(c.id()); }
+            Ok(String::from_utf8_lossy(&c.wait_with_output()?.stdout).trim().to_string())
+        };
+        match run() { Ok(p) if !p.is_empty() => post(hwnd, msg, if write { News::Export(p) } else { News::Import(p) }), _ => {} }
+    });
+}
+
+fn file(write: bool) -> Option<()> {
+    let mut path = [0u16; 2048];
+    if write { for (a, b) in path.iter_mut().zip("My look.json".encode_utf16()) { *a = b } }
+    let mut o = OPENFILENAMEW {
+        lStructSize: size_of::<OPENFILENAMEW>() as u32, lpstrFilter: w!("Dock look (*.json)\0*.json\0All files\0*.*\0"), lpstrFile: PWSTR(path.as_mut_ptr()), nMaxFile: path.len() as u32,
+        lpstrTitle: if write { w!("Export look") } else { w!("Import look") }, lpstrDefExt: w!("json"), Flags: OFN_EXPLORER | OFN_HIDEREADONLY | if write { OFN_OVERWRITEPROMPT } else { OFN_FILEMUSTEXIST }, ..Default::default()
+    };
+    let ok = unsafe {
+        let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
+        // The dock's windows stay on top of everything, so the file window has to belong to one that does too.
+        let (w, h) = (GetSystemMetrics(SM_CXSCREEN), GetSystemMetrics(SM_CYSCREEN));
+        o.hwndOwner = CreateWindowExW(WS_EX_TOPMOST | WS_EX_TOOLWINDOW, w!("Static"), None, WS_POPUP, w / 4, h / 6, 1, 1, None, None, None, None).unwrap_or_default();
+        if write { GetSaveFileNameW(&mut o) } else { GetOpenFileNameW(&mut o) }
+    };
+    if !ok.as_bool() { return None }
+    let end = path.iter().position(|c| *c == 0)?;
+    std::io::stdout().write_all(String::from_utf16_lossy(&path[..end]).as_bytes()).ok()
+}
+
 /// The helper's own start. Returns its exit code, or None when this is the dock itself.
 pub fn main() -> Option<i32> {
     let mut args = std::env::args().skip(1);
     match args.next()?.as_str() {
         "read-text" => Some(match reader() { Ok(true) => 0, Ok(false) => 2, Err(_) => 1 }),
         "speed-test" => Some(speed(args.next()).is_none() as i32),
+        "file-to-read" => Some(file(false).is_none() as i32),
+        "file-to-write" => Some(file(true).is_none() as i32),
         _ => None,
     }
 }

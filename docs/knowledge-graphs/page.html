@@ -1,0 +1,92 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Dock knowledge graphs</title>
+<meta name="claude:search" content="Knowledge graphs of a Windows dock project: one for the whole project and one each for the dock, the recorder and the camera. Pick a graph, tap any part to light up its links and read what it does, whether it is built, and what still needs the laptop. Also called a project map, concept map or architecture map.">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Hanken+Grotesk:wght@400;500;700&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#fff,#1a1b1e);--ink:light-dark(#15171a,#f2f4f7);--dim:light-dark(#565d68,#b6bec9);--lane:light-dark(#eceef1,#23262b);--node:light-dark(#fff,#30343b);--line:light-dark(#a9b1bd,#565d68);--on:light-dark(#0b63b5,#8cc8ff);--onink:light-dark(#fff,#10202e);--near:light-dark(#d5e8fb,#2c4a66)}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Hanken Grotesk",system-ui,sans-serif;overflow-x:clip}
+header,main{max-width:1320px;margin:auto;padding:0 max(16px,2.5vw)}
+header{padding-top:28px}
+h1{font-size:clamp(30px,4vw,42px);line-height:1.05;font-weight:500;margin:0 0 18px}
+button,input{font:inherit;color:inherit}
+:focus-visible{outline:3px solid var(--on);outline-offset:2px}
+nav{display:flex;flex-wrap:wrap;gap:8px;align-items:center}
+nav button{border:0;background:var(--lane);border-radius:8px;padding:0 16px;height:44px;cursor:pointer;font-weight:500}
+nav button[aria-selected=true]{background:var(--on);color:var(--onink)}
+#find{flex:1 1 180px;max-width:300px;height:44px;border:1px solid var(--line);background:var(--bg);border-radius:8px;padding:0 14px;margin-left:auto}
+#about{color:var(--dim);margin:14px 0 16px}
+.wide{overflow-x:auto;padding-bottom:6px}
+#map{position:relative;display:grid;grid-auto-flow:column;grid-auto-columns:minmax(188px,1fr);gap:clamp(18px,2.6vw,40px)}
+#map svg{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible}
+section{background:var(--lane);border-radius:10px;padding:12px 10px;display:flex;flex-direction:column;gap:8px;justify-content:flex-start}
+section h2{font-size:15px;font-weight:700;margin:0 4px 4px}
+.n{position:relative;z-index:1;text-align:left;border:2px solid transparent;border-radius:8px;background:var(--node);padding:7px 10px;min-height:44px;cursor:pointer;line-height:1.25;font-size:15px;font-weight:500}
+.n small{display:block;font-weight:400;font-size:13px;color:var(--dim);margin-top:2px}
+.n.planned,.n.later{border:2px dashed var(--line)}
+.n.near{background:var(--near)}
+.n.pick{background:var(--on);color:var(--onink);border-color:var(--on)}.n.pick small{color:inherit}
+.n.off{opacity:.35}
+path{fill:none;stroke:var(--line);stroke-width:1.2;opacity:.45}
+path.hot{stroke:var(--on);stroke-width:2.4;opacity:1}
+#say{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.5fr);gap:12px 40px;padding:24px 0 44px;min-height:220px}
+#say h3{font-size:26px;line-height:1.15;font-weight:500;margin:0 0 8px}
+#say p{margin:0 0 8px;max-width:62ch}#say .st{color:var(--dim)}
+#say ul{list-style:none;margin:0;padding:0;columns:2 260px;column-gap:28px}
+#say li{break-inside:avoid;padding:3px 0;color:var(--dim)}
+#say li button{border:0;background:none;padding:6px 0;font-weight:700;color:var(--on);cursor:pointer;text-align:left}
+#say li b{color:var(--ink);font-weight:500}
+@media(max-width:760px){#say{grid-template-columns:minmax(0,1fr)}#find{max-width:none;margin:0}}
+</style></head><body>
+<header><h1>Dock knowledge graphs</h1>
+<nav aria-label="Graphs"><span id="tabs" role="tablist" style="display:contents"></span><input id="find" type="search" placeholder="Find a part" aria-label="Find a part"></nav>
+<p id="about"></p></header>
+<main><div class="wide" tabindex="0" aria-label="Graph"><div id="map"></div></div><div id="say" aria-live="polite"></div></main>
+<script>
+{
+const G=/*DATA*/[];
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt()+';');
+const word={built:'Built',now:'In progress',planned:'Planned',later:'Later'};
+let g=G[0],pick='';
+const start={project:'dock',dock:'looksrs',recorder:'live',camera:'app'};
+const node=i=>g.nodes.find(n=>n.id===i);
+const state=n=>word[n.state]+(n.laptop?', untested on the laptop':'');
+function show(id){
+  g=G.find(x=>x.id===id)||G[0];pick=start[g.id];$('find').value='';
+  $('tabs').innerHTML=G.map(x=>`<button role="tab" id="t-${x.id}" aria-selected="${x===g}" data-g="${x.id}">${esc(x.title)}</button>`).join('');
+  $('about').textContent=g.about;
+  $('map').innerHTML='<svg aria-hidden="true"></svg>'+g.columns.map(c=>`<section><h2>${esc(c)}</h2>${g.nodes.filter(n=>n.column===c).map(n=>`<button class="n ${n.state}" id="n-${n.id}" data-n="${n.id}">${esc(n.name)}<small>${esc(state(n))}</small></button>`).join('')}</section>`).join('');
+  mark();draw();
+}
+function mark(){
+  const q=$('find').value.trim().toLowerCase(),near=new Set();
+  for(const l of g.links){if(l.from===pick)near.add(l.to);if(l.to===pick)near.add(l.from)}
+  for(const b of document.querySelectorAll('.n')){const n=node(b.dataset.n);
+    b.classList.toggle('pick',n.id===pick);b.classList.toggle('near',near.has(n.id));b.setAttribute('aria-pressed',n.id===pick);
+    b.classList.toggle('off',!!q&&!(n.name+' '+n.note).toLowerCase().includes(q))}
+  const n=node(pick),go=i=>`<button data-n="${i}">${esc(node(i).name)}</button>`;
+  $('say').innerHTML=`<div><h3>${esc(n.name)}</h3><p>${esc(n.note)}</p><p class="st">${esc(state(n))}</p></div><ul>`+
+    g.links.filter(l=>l.from===pick).map(l=>`<li><b>${esc(n.name)}</b> ${esc(l.does)} ${go(l.to)}</li>`).join('')+
+    g.links.filter(l=>l.to===pick).map(l=>`<li>${go(l.from)} ${esc(l.does)} <b>${esc(n.name)}</b></li>`).join('')+'</ul>';
+}
+function draw(){
+  const box=$('map').getBoundingClientRect();
+  const at=i=>{const r=$('n-'+i).getBoundingClientRect();return{l:r.left-box.left,r:r.right-box.left,y:r.top-box.top+r.height/2}};
+  $('map').firstElementChild.innerHTML=[...g.links].sort((a,b)=>(a.from===pick||a.to===pick)-(b.from===pick||b.to===pick)).map(l=>{
+    const a=at(l.from),b=at(l.to);let d;
+    if(Math.abs(a.l-b.l)<4){const k=16+Math.min(14,Math.abs(a.y-b.y)/14);d=`M${a.r} ${a.y}C${a.r+k} ${a.y} ${b.r+k} ${b.y} ${b.r} ${b.y}`}
+    else{const f=a.l<b.l,x=f?a.r:a.l,z=f?b.l:b.r,k=(z-x)/2;d=`M${x} ${a.y}C${x+k} ${a.y} ${z-k} ${b.y} ${z} ${b.y}`}
+    return`<path d="${d}"${l.from===pick||l.to===pick?' class="hot"':''}/>`}).join('');
+}
+document.addEventListener('click',e=>{const t=e.target.closest('[data-g],[data-n]');if(!t)return;
+  if(t.dataset.g){if(location.hash.slice(1)===t.dataset.g)return;location.hash=t.dataset.g}
+  else{const inList=!!t.closest('#say');pick=t.dataset.n;mark();draw();if(inList)$('n-'+pick).scrollIntoView({block:'nearest',inline:'center'})}});
+$('find').addEventListener('input',()=>{const q=$('find').value.trim().toLowerCase();const hit=q&&g.nodes.find(n=>n.name.toLowerCase().includes(q));if(hit)pick=hit.id;mark();draw()});
+addEventListener('hashchange',()=>show(location.hash.slice(1)));
+show(location.hash.slice(1));
+const ro=new ResizeObserver(draw);ro.observe($('map'));
+document.fonts?.ready.then(draw);
+}
+</script></body></html>

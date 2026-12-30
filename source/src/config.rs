@@ -2,7 +2,7 @@
 //! Plain data with no Windows calls, saved as a small text file.
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-pub enum Id { Mic, Awake, Text, Colour, Ruler, Shelf, Temps, Cpu, Ram, Up, Down, Net, Gpu, Ssd, Battery, Charge, Clock }
+pub enum Id { Mic, Awake, Text, Colour, Ruler, Pixels, Shelf, Temps, Cpu, Ram, Up, Down, Net, Gpu, Ssd, Battery, Charge, Clock }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Side { Left, Middle, Right }
@@ -21,12 +21,13 @@ pub struct Kind {
 }
 
 pub const ICON: u8 = 1;
-pub const KINDS: [Kind; 17] = [
+pub const KINDS: [Kind; 18] = [
     Kind { id: Id::Mic, key: "mic", name: "Microphone", side: Side::Left, parts: &["Word when muted"], default: 1, steps: &[] },
     Kind { id: Id::Awake, key: "awake", name: "Keep awake", side: Side::Left, parts: &["Word when on"], default: 1, steps: &[] },
     Kind { id: Id::Text, key: "text", name: "Text grabber", side: Side::Left, parts: &[], default: 0, steps: &[("Recent", 0, 6, 3), ("Words", 1, 4, 2)] },
     Kind { id: Id::Colour, key: "colour", name: "Colour picker", side: Side::Left, parts: &[], default: 0, steps: &[("Recent", 0, 6, 3)] },
     Kind { id: Id::Ruler, key: "ruler", name: "Screen ruler", side: Side::Left, parts: &[], default: 0, steps: &[] },
+    Kind { id: Id::Pixels, key: "pixels", name: "Pixel ruler", side: Side::Left, parts: &[], default: 0, steps: &[] },
     Kind { id: Id::Shelf, key: "shelf", name: "Shelf", side: Side::Middle, parts: &["Item count", "Memory and CPU use"], default: 3, steps: &[] },
     Kind { id: Id::Temps, key: "temps", name: "Temperatures", side: Side::Right, parts: &["Highest reading"], default: 0, steps: &[] },
     Kind { id: Id::Cpu, key: "cpu", name: "CPU", side: Side::Right, parts: &["Icon", "Use", "Temperature"], default: 7, steps: &[] },
@@ -177,7 +178,7 @@ mod tests {
     #[test]
     fn moving_stays_on_its_side() {
         let mut c = Config::default();
-        assert!(!c.can_shift(Id::Mic, -1) && !c.can_shift(Id::Ruler, 1) && !c.can_shift(Id::Shelf, 1));
+        assert!(!c.can_shift(Id::Mic, -1) && !c.can_shift(Id::Pixels, 1) && !c.can_shift(Id::Shelf, 1));
         c.shift(Id::Awake, -1);
         assert_eq!(c.list[0].id, Id::Awake);
         c.other_side(Id::Mic);
