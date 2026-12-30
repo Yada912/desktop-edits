@@ -2,7 +2,9 @@
 //! laid on it doesn't hide them, and a strip with the numbers beside it.
 use crate::draw::Canvas;
 use crate::measure::*;
-use crate::{load, save, with, BACK, HOVER, LINE, ON, TEXT};
+use crate::layer;
+use crate::looks::{Look, K};
+use crate::{load, save, with};
 use std::cell::RefCell;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::*;
@@ -11,11 +13,6 @@ use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Input::KeyboardAndMouse::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
-const FACE: u32 = 0x26292F;
-const BAND: u32 = 0x31353C;
-const DIM: u32 = 0xB6BEC9;
-const BUTTON: u32 = 0x3A3D43;
-const PICKED: u32 = 0x2F6DA3;
 const I_CLOSE: &str = "6 6 18 18;18 6 6 18";
 
 const SMALL: usize = 0;
@@ -32,6 +29,7 @@ enum Spot { Button(Act), Edge(u8) }
 struct Ruler {
     hwnd: HWND,
     dpi: i32,
+    look: Look,
     saved: Saved,
     /// The measured rectangle, in screen pixels.
     area: Area,
@@ -43,6 +41,8 @@ struct Ruler {
     screen: (String, RECT),
     /// Kept while open and only replaced when a bigger one is needed.
     canvas: Option<Canvas>,
+    /// A tiny drawing with the same fonts, for measuring words before anything is drawn.
+    words: Canvas,
     /// The window's own corner on the screen, and the strip and buttons measured from there.
     corner: (i32, i32),
     strip: RECT,
@@ -86,15 +86,25 @@ fn screen(m: HMONITOR) -> (String, RECT, f64) {
     }
 }
 
+fn fonts(l: &Look) -> [(i32, i32); 3] {
+    let (n, b) = (l.get(K::WeightNormal), l.get(K::WeightStrong));
+    [(l.get(K::TextMarks), n), (l.get(K::TextNormal), n), (l.get(K::TextValue), b)]
+}
+
+const CARD_HELP: [&str; 2] = ["Hold a bank card flat against the screen, over the box.", "Drag an edge until the box is exactly the card's size."];
+
 /// Opens the ruler, or closes it if it is open. The first time on a screen it starts with the bank card.
 pub fn open() {
     if ruler(|_| ()).is_some() { return close() }
-    let Some((bar, dpi)) = with(|a| (a.hwnd, a.dpi as i32)) else { return };
+    let Some((bar, dpi, look)) = with(|a| (a.hwnd, a.dpi as i32, a.looks.all().clone())) else { return };
     unsafe {
         let Ok(module) = GetModuleHandleW(None) else { return };
-        let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_LAYERED, w!("LightDockRuler"), w!("Screen ruler"), WS_POPUP, 0, 0, 10, 10, None, None, Some(module.into()), None) else { return };
+        let Ok(hwnd) = CreateWindowExW(layer::STYLE, w!("LightDockRuler"), w!("Screen ruler"), WS_POPUP, 0, 0, 10, 10, None, None, Some(module.into()), None) else { return };
+        let fonts = fonts(&look);
+        let Some(words) = Canvas::new(1, 1, dpi as u32, &look.font, &fonts) else { return };
         let mut r = Ruler {
-            hwnd, dpi, saved: Saved::parse(&load("ruler.txt")), area: Area { x: 0, y: 0, w: 10, h: 10 }, scale: 1.0, checked: false, card: None,
+            words,
+            hwnd, dpi, look, saved: Saved::parse(&load("ruler.txt")), area: Area { x: 0, y: 0, w: 10, h: 10 }, scale: 1.0, checked: false, card: None,
             screen: (String::new(), RECT::default()), canvas: None, corner: (0, 0), strip: RECT::default(), hits: Vec::new(), hover: None, grab: None,
         };
         r.look(MonitorFromWindow(bar, MONITOR_DEFAULTTOPRIMARY));
@@ -104,14 +114,17 @@ pub fn open() {
         r.area = r.middle(w, h);
         if !r.checked { r.start_card() }
         RULER.with(|c| *c.borrow_mut() = Some(r));
-        ruler(|r| r.draw());
+        // Nothing shows until it is drawn.
         let _ = ShowWindow(hwnd, SW_SHOW);
+        ruler(|r| r.draw());
         let _ = SetForegroundWindow(hwnd);
     }
 }
 
 impl Ruler {
     fn px(&self, v: i32) -> i32 { (v * self.dpi + 48) / 96 }
+    fn v(&self, k: K) -> i32 { self.px(self.look.get(k)) }
+    fn c(&self, k: K) -> u32 { self.look.colour(k) }
 
     fn middle(&self, w: i32, h: i32) -> Area {
         let s = self.screen.1;
@@ -183,14 +196,31 @@ impl Ruler {
         let x = (a.x + (a.w - w) / 2).clamp(s.left + gap, (s.right - w - gap).max(s.left + gap));
         let (below, above) = (a.y + a.h + band + gap, a.y - band - gap - h);
         // The dock covers the top of the screen.
-        let top = s.top + self.px(27);
+        let top = with(|a| a.bar_end()).unwrap_or(s.top).clamp(s.top, s.bottom) + 2;
         let y = if below + h <= s.bottom { below } else if above >= top { above } else { (a.y + a.h - h - gap).clamp(top, (s.bottom - h - gap).max(top)) };
         RECT { left: x, top: y, right: x + w, bottom: y + h }
     }
 
+    /// How wide the edge with the marks is: room for the longest mark and a number.
+    fn band(&self) -> i32 { self.px(13) + (self.words.height(SMALL) + self.px(4)).max(self.words.width(SMALL, "888") + self.px(4)) }
+    fn button_width(&self, s: &str) -> i32 { self.words.width(NORMAL, s) + self.v(K::ButtonPad) * 2 }
+    /// The width of one number in the strip.
+    fn column(&self) -> i32 { self.words.width(BOLD, "888.8 mm").max(self.words.width(SMALL, "Diagonal")) + self.v(K::ButtonPad) }
+    fn strip_size(&self) -> (i32, i32) {
+        let (pad, gap, b) = (self.v(K::ButtonPad), self.v(K::ButtonGap), self.v(K::ButtonH));
+        let line = self.words.height(NORMAL);
+        if self.card.is_some() {
+            let help = CARD_HELP.iter().map(|s| self.words.width(NORMAL, s)).max().unwrap_or(0);
+            return (help + self.button_width("Save") + self.button_width("Skip for now") + pad * 4 + gap * 2, (line * 2).max(b) + pad * 3 / 2);
+        }
+        let units: i32 = Unit::ALL.iter().map(|u| self.button_width(u.name()) + gap).sum();
+        (self.column() * 4 + units + self.button_width(self.check_name()) + b + pad * 4 + gap * 2, (self.words.height(SMALL) + self.words.height(BOLD)).max(b) + pad * 3 / 2)
+    }
+    fn check_name(&self) -> &'static str { if self.checked { "Check size" } else { "Size not checked" } }
+
     fn draw(&mut self) {
-        let (band, u) = (self.px(34), self.saved.unit);
-        let strip = self.place_strip(self.px(if self.card.is_some() { 640 } else { 632 }), self.px(56), band);
+        let (band, u) = (self.band(), self.saved.unit);
+        let strip = { let (w, h) = self.strip_size(); self.place_strip(w, h, band) };
         let a = self.area;
         let (l, t) = (strip.left.min(a.x - band), strip.top.min(a.y - band));
         let (w, h) = (strip.right.max(a.x + a.w + band) - l, strip.bottom.max(a.y + a.h + band) - t);
@@ -198,35 +228,30 @@ impl Ruler {
             let (cw, ch) = self.canvas.as_ref().map_or((0, 0), |c| (c.w, c.h));
             // Freed before the new one is made, so there are never two.
             self.canvas = None;
-            self.canvas = Canvas::new(w.max(cw), h.max(ch), self.dpi as u32, &[(10, 400), (13, 400), (14, 600)]);
+            self.canvas = Canvas::new(w.max(cw), h.max(ch), self.dpi as u32, &self.look.font, &fonts(&self.look));
         }
         let Some(c) = self.canvas.take() else { return };
         self.corner = (l, t);
         self.strip = RECT { left: strip.left - l, top: strip.top - t, right: strip.right - l, bottom: strip.bottom - t };
-        c.fill(RECT { left: 0, top: 0, right: w, bottom: h }, 0);
+        c.clear(RECT { left: 0, top: 0, right: w, bottom: h });
         let (x, y) = (a.x - l, a.y - t);
         self.draw_area(&c, x, y, band, u);
         self.draw_strip(&c, u);
-        // Everything drawn becomes solid; what is still empty stays see-through and lets clicks past.
-        c.each(RECT { left: 0, top: 0, right: w, bottom: h }, |_, _, p| if *p != 0 { *p |= 0xFF00_0000 });
-        unsafe {
-            let blend = BLENDFUNCTION { BlendOp: AC_SRC_OVER as u8, SourceConstantAlpha: 255, AlphaFormat: AC_SRC_ALPHA as u8, ..Default::default() };
-            let _ = UpdateLayeredWindow(self.hwnd, None, Some(&POINT { x: l, y: t }), Some(&SIZE { cx: w, cy: h }), Some(c.dc), Some(&POINT::default()), COLORREF(0), Some(&blend), ULW_ALPHA);
-        }
+        layer::show(self.hwnd, &c, Some((l, t)), w, h);
         self.canvas = Some(c);
     }
 
     fn draw_area(&self, c: &Canvas, x: i32, y: i32, band: i32, u: Unit) {
         let a = self.area;
         let (right, end) = (x + a.w, y + a.h);
-        c.round(RECT { left: x - band, top: y - band, right: right + band, bottom: end + band }, self.px(6), BAND);
+        c.round(RECT { left: x - band, top: y - band, right: right + band, bottom: end + band }, self.v(K::RoundPopup), self.c(K::CRuler));
         let inner = RECT { left: x, top: y, right, bottom: end };
-        c.fill(inner, FACE);
+        c.fill(inner, self.c(K::CPopup));
         if self.card.is_some() {
-            c.outline(inner, 0, 1, ON);
+            c.outline(inner, 0, 1, self.c(K::COn));
             let s = "Match this box to a bank card";
             let n = c.width(NORMAL, s);
-            if n + self.px(16) < a.w { c.text(NORMAL, s, RECT { left: x + (a.w - n) / 2, right, ..inner }, TEXT) }
+            if n + self.px(16) < a.w { c.text(NORMAL, s, RECT { left: x + (a.w - n) / 2, right, ..inner }, self.c(K::CText)) }
             return;
         }
         let (gap, mid, big) = u.marks();
@@ -234,7 +259,7 @@ impl Ruler {
         for (across, size) in [(true, a.w), (false, a.h)] {
             for n in 0..=((size as f64 / gap + 1e-6) as usize) {
                 let at = (n as f64 * gap).round() as i32;
-                let (long, ink) = if n % big == 0 { (self.px(11), TEXT) } else if n % mid == 0 { (self.px(8), LINE) } else { (self.px(5), DIM) };
+                let (long, ink) = if n % big == 0 { (self.px(11), self.c(K::CText)) } else if n % mid == 0 { (self.px(8), self.c(K::CIcon)) } else { (self.px(5), self.c(K::CLabel)) };
                 let numbered = (n % big == 0 && n > 0).then(|| u.number(n / big).to_string());
                 if across {
                     let px = (x + at).min(right - 1);
@@ -242,7 +267,8 @@ impl Ruler {
                     c.fill(RECT { left: px, top: end, right: px + 1, bottom: end + long }, ink);
                     if let Some(s) = numbered {
                         let left = px - c.width(SMALL, &s) / 2;
-                        for top in [y - band + self.px(2), end + self.px(13)] { c.text(SMALL, &s, RECT { left, top, right: right + band, bottom: top + self.px(15) }, TEXT) }
+                        let h = c.height(SMALL);
+                        for top in [y - self.px(12) - h, end + self.px(12)] { c.text(SMALL, &s, RECT { left, top, right: right + band, bottom: top + h }, self.c(K::CText)) }
                     }
                 } else {
                     let py = (y + at).min(end - 1);
@@ -250,22 +276,22 @@ impl Ruler {
                     c.fill(RECT { left: right, top: py, right: right + long, bottom: py + 1 }, ink);
                     if let Some(s) = numbered {
                         let (top, n) = (py - self.px(8), c.width(SMALL, &s));
-                        for left in [x - self.px(13) - n, right + self.px(13)] { c.text(SMALL, &s, RECT { left, top, right: left + n + 2, bottom: top + self.px(16) }, TEXT) }
+                        for left in [x - self.px(13) - n, right + self.px(13)] { c.text(SMALL, &s, RECT { left, top, right: left + n + 2, bottom: top + self.px(16) }, self.c(K::CText)) }
                     }
                 }
             }
         }
-        c.line((x, y), (right, end), 1.0, 0x5A606B);
-        c.line((x, end), (right, y), self.px(2) as f32, ON);
+        c.line((x, y), (right, end), 1.0, self.c(K::CBorder));
+        c.line((x, end), (right, y), self.px(2) as f32, self.c(K::COn));
         let (long, angle) = diagonal(a.w as f64, a.h as f64);
         // The labels inside are a help only; the strip always has every number.
         if a.w < self.px(230) || a.h < self.px(130) { return }
-        c.arc((x, end), self.px(34), angle as f32, ON);
+        c.arc((x, end), self.px(34), angle as f32, self.c(K::COn));
         let label = |s: &str, mid: (i32, i32)| {
-            let (w, h) = (c.width(NORMAL, s) + self.px(12), self.px(22));
+            let (w, h) = (c.width(NORMAL, s) + self.px(12), c.height(NORMAL) + self.px(4));
             let r = RECT { left: mid.0 - w / 2, top: mid.1 - h / 2, right: mid.0 + w - w / 2, bottom: mid.1 + h - h / 2 };
-            c.round(r, self.px(4), BACK);
-            c.text(NORMAL, s, RECT { left: r.left + self.px(6), ..r }, TEXT);
+            c.round(r, self.v(K::RoundButton), self.c(K::CPopup));
+            c.text(NORMAL, s, RECT { left: r.left + self.px(6), ..r }, self.c(K::CText));
         };
         label(&u.say(long / self.scale), (x + a.w / 2, y + a.h / 2));
         label(&u.say(a.w as f64 / self.scale), (x + a.w / 2, y + self.px(16)));
@@ -279,40 +305,43 @@ impl Ruler {
 
     fn draw_strip(&mut self, c: &Canvas, u: Unit) {
         let r = self.strip;
-        c.round(r, self.px(8), BACK);
-        c.outline(r, self.px(8), 1, 0x5A606B);
+        let (pad, gap, tall, mid) = (self.v(K::ButtonPad), self.v(K::ButtonGap), self.v(K::ButtonH), (r.top + r.bottom) / 2);
+        let (q, round) = (self.v(K::RoundButton), self.v(K::RoundPopup));
+        c.round(r, round, self.c(K::CPopup));
+        c.outline(r, round, self.v(K::Border), self.c(K::CBorder));
         let mut hits = Vec::new();
         // Buttons fill the strip from its right end; each call returns where the next one ends.
         let mut button = |right: i32, s: &str, act: Act, picked: bool| {
-            let (w, h) = (c.width(NORMAL, s) + self.px(18), self.px(30));
-            let b = RECT { left: right - w, top: (r.top + r.bottom - h) / 2, right, bottom: (r.top + r.bottom + h) / 2 };
-            c.round(b, self.px(5), if picked { PICKED } else if self.hover == Some(act) { 0x4A4E55 } else { BUTTON });
-            c.text(NORMAL, s, RECT { left: b.left + self.px(9), right: b.right + 2, ..b }, TEXT);
+            let b = RECT { left: right - self.button_width(s), top: mid - tall / 2, right, bottom: mid - tall / 2 + tall };
+            c.round(b, q, self.c(if picked { K::CButtonOn } else if self.hover == Some(act) { K::CButtonHover } else { K::CButton }));
+            c.text(NORMAL, s, RECT { left: b.left + pad, right: b.right + 2, ..b }, self.c(K::CText));
             hits.push((b, act));
-            b.left
+            b.left - gap
         };
-        let right = r.right - self.px(10);
-        let left = r.left + self.px(14);
+        let (left, right) = (r.left + pad * 3 / 2, r.right - pad);
         if self.card.is_some() {
-            let right = button(right, "Save", Act::Save, true) - self.px(6);
+            let right = button(right, "Save", Act::Save, true);
             let right = button(right, if self.checked { "Cancel" } else { "Skip for now" }, Act::Cancel, false);
-            let middle = (r.top + r.bottom) / 2;
-            for (s, top) in [("Hold a bank card flat against the screen, over the box.", middle - self.px(20)), ("Drag an edge until the box is exactly the card's size.", middle)] {
-                c.text(NORMAL, s, RECT { left, top, right: right - self.px(6), bottom: top + self.px(20) }, TEXT);
+            let line = c.height(NORMAL);
+            for (s, at) in [(CARD_HELP[0], mid - line / 2), (CARD_HELP[1], mid + line / 2)] {
+                c.text(NORMAL, s, RECT { left, top: at, right, bottom: at }, self.c(K::CText));
             }
         } else {
-            let x = RECT { left: right - self.px(26), top: (r.top + r.bottom) / 2 - self.px(15), right: right + self.px(4), bottom: (r.top + r.bottom) / 2 + self.px(15) };
-            let mut next = button(x.left - self.px(6), if self.checked { "Check size" } else { "Size not checked" }, Act::Adjust, false) - self.px(12);
-            for v in Unit::ALL.into_iter().rev() { next = button(next, v.name(), Act::Unit(v), v == u) - self.px(3) }
-            if self.hover == Some(Act::Close) { c.round(x, self.px(5), HOVER) }
-            c.icon(I_CLOSE, x.left + self.px(7), x.top + self.px(7), self.px(16), LINE);
+            let x = RECT { left: right - tall, top: mid - tall / 2, right, bottom: mid - tall / 2 + tall };
+            let mut next = button(x.left - gap, self.check_name(), Act::Adjust, false) - pad / 2;
+            for v in Unit::ALL.into_iter().rev() { next = button(next, v.name(), Act::Unit(v), v == u) }
+            if self.hover == Some(Act::Close) { c.round(x, q, self.c(K::CHover)) }
+            let art = self.v(K::IconPopup).min(tall);
+            c.icon(I_CLOSE, (x.left + x.right - art) / 2, mid - art / 2, art, self.c(K::CIcon));
             hits.push((x, Act::Close));
             let (long, angle) = diagonal(self.area.w as f64, self.area.h as f64);
             let mm = |v: f64| u.say(v / self.scale);
+            let (name_h, value_h, wide) = (c.height(SMALL), c.height(BOLD), self.column());
             for (n, (name, value)) in [("Width", mm(self.area.w as f64)), ("Length", mm(self.area.h as f64)), ("Diagonal", mm(long)), ("Angle", format!("{angle:.1}°"))].iter().enumerate() {
-                let l = left + n as i32 * self.px(78);
-                c.text(SMALL, name, RECT { left: l, top: r.top + self.px(8), right: l + self.px(76), bottom: r.top + self.px(24) }, DIM);
-                c.text(BOLD, value, RECT { left: l, top: r.top + self.px(24), right: l + self.px(78), bottom: r.top + self.px(46) }, TEXT);
+                let l = left + n as i32 * wide;
+                for (font, s, at, ink) in [(SMALL, *name, mid - value_h / 2, K::CLabel), (BOLD, value.as_str(), mid + name_h / 2, K::CText)] {
+                    c.text(font, s, RECT { left: l, top: at, right: l + wide, bottom: at }, self.c(ink));
+                }
             }
         }
         self.hits = hits;

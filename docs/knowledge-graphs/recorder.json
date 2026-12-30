@@ -1,0 +1,334 @@
+{
+ "id": "recorder",
+ "title": "Recorder and transcript",
+ "about": "A planned separate program. The dock's button only calls it.",
+ "columns": [
+  "You start it from",
+  "Sound in",
+  "What it makes",
+  "Does the work",
+  "Rules and proof"
+ ],
+ "nodes": [
+  {
+   "id": "btn",
+   "column": "You start it from",
+   "name": "Dock button",
+   "state": "planned",
+   "note": "Click starts and stops. Right-click opens live transcript, a file, or the main window."
+  },
+  {
+   "id": "app",
+   "column": "You start it from",
+   "name": "Main window",
+   "state": "planned",
+   "note": "Works without the dock too."
+  },
+  {
+   "id": "drop",
+   "column": "You start it from",
+   "name": "Dropped audio or video",
+   "state": "planned",
+   "note": "Any older recording or separate file."
+  },
+  {
+   "id": "micin",
+   "column": "Sound in",
+   "name": "Microphone",
+   "state": "planned",
+   "note": "Choose which one in its settings.",
+   "laptop": true
+  },
+  {
+   "id": "pcin",
+   "column": "Sound in",
+   "name": "Computer sound",
+   "state": "planned",
+   "note": "Switch on or off. Lines are then marked You or Computer.",
+   "laptop": true
+  },
+  {
+   "id": "level",
+   "column": "Sound in",
+   "name": "Level meter",
+   "state": "planned",
+   "note": "Shows that sound is arriving before you rely on it."
+  },
+  {
+   "id": "rec",
+   "column": "What it makes",
+   "name": "Recording",
+   "state": "planned",
+   "note": "Audio saved on the laptop. Can be skipped when you only want text."
+  },
+  {
+   "id": "live",
+   "column": "What it makes",
+   "name": "Live transcript",
+   "state": "planned",
+   "note": "A window you can drag and resize. Each sentence starts a new line, and a long pause starts a paragraph."
+  },
+  {
+   "id": "file",
+   "column": "What it makes",
+   "name": "Transcript from audio",
+   "state": "planned",
+   "note": "From the current recording, an older one or a dropped file, with progress and cancel."
+  },
+  {
+   "id": "list",
+   "column": "What it makes",
+   "name": "Its own list",
+   "state": "planned",
+   "note": "Recordings and transcripts. Never the Shelf."
+  },
+  {
+   "id": "save",
+   "column": "What it makes",
+   "name": "Text or subtitles",
+   "state": "planned",
+   "note": "Copy, search, edit, or save."
+  },
+  {
+   "id": "fast",
+   "column": "Does the work",
+   "name": "Live speech model",
+   "state": "planned",
+   "note": "259 MB download, about 0.5 GB of memory while running. Rough words without punctuation.",
+   "laptop": true
+  },
+  {
+   "id": "good",
+   "column": "Does the work",
+   "name": "Accurate speech model",
+   "state": "planned",
+   "note": "564 MB download, about 1.9 GB of memory while running. Adds capitals and punctuation.",
+   "laptop": true
+  },
+  {
+   "id": "engine",
+   "column": "Does the work",
+   "name": "sherpa-onnx",
+   "state": "planned",
+   "note": "Open source speech engine that runs both models on the laptop."
+  },
+  {
+   "id": "wasapi",
+   "column": "Does the work",
+   "name": "Windows sound",
+   "state": "planned",
+   "note": "Records the microphone and what the computer plays.",
+   "laptop": true
+  },
+  {
+   "id": "shared",
+   "column": "Does the work",
+   "name": "Drawing code and Looks",
+   "state": "built",
+   "note": "Shared with the dock, so both look alike."
+  },
+  {
+   "id": "offline",
+   "column": "Rules and proof",
+   "name": "Stays on the laptop",
+   "state": "planned",
+   "note": "No sound or text is sent anywhere. Only the models are downloaded once."
+  },
+  {
+   "id": "memory",
+   "column": "Rules and proof",
+   "name": "Memory given back",
+   "state": "planned",
+   "note": "Models are loaded only while a transcript is being made."
+  },
+  {
+   "id": "lang",
+   "column": "Rules and proof",
+   "name": "Indonesian and English",
+   "state": "planned",
+   "note": "The language is found automatically."
+  },
+  {
+   "id": "tested",
+   "column": "Rules and proof",
+   "name": "First speech test",
+   "state": "built",
+   "note": "Both models got every word right in a clean 13-second Indonesian clip made by a computer voice."
+  },
+  {
+   "id": "todo",
+   "column": "Rules and proof",
+   "name": "Real speech and speed",
+   "state": "planned",
+   "note": "Noise, mixed languages and the laptop's own speed are not tested yet.",
+   "laptop": true
+  }
+ ],
+ "links": [
+  {
+   "from": "btn",
+   "does": "starts",
+   "to": "rec"
+  },
+  {
+   "from": "btn",
+   "does": "starts",
+   "to": "live"
+  },
+  {
+   "from": "btn",
+   "does": "can open",
+   "to": "app"
+  },
+  {
+   "from": "app",
+   "does": "shows",
+   "to": "list"
+  },
+  {
+   "from": "app",
+   "does": "shows",
+   "to": "level"
+  },
+  {
+   "from": "drop",
+   "does": "becomes",
+   "to": "file"
+  },
+  {
+   "from": "micin",
+   "does": "feeds",
+   "to": "rec"
+  },
+  {
+   "from": "micin",
+   "does": "feeds",
+   "to": "live"
+  },
+  {
+   "from": "micin",
+   "does": "feeds",
+   "to": "level"
+  },
+  {
+   "from": "pcin",
+   "does": "feeds",
+   "to": "rec"
+  },
+  {
+   "from": "pcin",
+   "does": "feeds",
+   "to": "live"
+  },
+  {
+   "from": "pcin",
+   "does": "feeds",
+   "to": "level"
+  },
+  {
+   "from": "wasapi",
+   "does": "supplies",
+   "to": "micin"
+  },
+  {
+   "from": "wasapi",
+   "does": "supplies",
+   "to": "pcin"
+  },
+  {
+   "from": "rec",
+   "does": "goes into",
+   "to": "list"
+  },
+  {
+   "from": "rec",
+   "does": "can become",
+   "to": "file"
+  },
+  {
+   "from": "live",
+   "does": "is tidied up into",
+   "to": "file"
+  },
+  {
+   "from": "live",
+   "does": "uses",
+   "to": "fast"
+  },
+  {
+   "from": "file",
+   "does": "uses",
+   "to": "good"
+  },
+  {
+   "from": "fast",
+   "does": "runs in",
+   "to": "engine"
+  },
+  {
+   "from": "good",
+   "does": "runs in",
+   "to": "engine"
+  },
+  {
+   "from": "file",
+   "does": "can be saved as",
+   "to": "save"
+  },
+  {
+   "from": "live",
+   "does": "can be saved as",
+   "to": "save"
+  },
+  {
+   "from": "file",
+   "does": "goes into",
+   "to": "list"
+  },
+  {
+   "from": "app",
+   "does": "is drawn with",
+   "to": "shared"
+  },
+  {
+   "from": "live",
+   "does": "is drawn with",
+   "to": "shared"
+  },
+  {
+   "from": "engine",
+   "does": "keeps speech private, so it",
+   "to": "offline"
+  },
+  {
+   "from": "good",
+   "does": "is large, so",
+   "to": "memory"
+  },
+  {
+   "from": "fast",
+   "does": "understands",
+   "to": "lang"
+  },
+  {
+   "from": "good",
+   "does": "understands",
+   "to": "lang"
+  },
+  {
+   "from": "fast",
+   "does": "passed",
+   "to": "tested"
+  },
+  {
+   "from": "good",
+   "does": "passed",
+   "to": "tested"
+  },
+  {
+   "from": "fast",
+   "does": "still needs",
+   "to": "todo"
+  }
+ ]
+}

@@ -5,9 +5,13 @@ mod config;
 mod drag;
 mod detail;
 mod draw;
+mod editor;
 mod gpu;
 mod helper;
+mod layer;
+mod looks;
 mod measure;
+mod menu;
 mod mic;
 mod pick;
 mod popup;
@@ -17,15 +21,19 @@ mod ruler;
 mod store;
 
 use config::{kind, Config, Id, Side, ICON};
-use draw::Canvas;
+use draw::{rect, Canvas};
 use helper::News;
+use layer::Shadow;
+use looks::{between, Looks, K};
+use menu::choose;
 use pick::{Picked, Tool};
 use popup::{Popup, View};
 use recent::Recent;
 use std::cell::RefCell;
 use std::path::PathBuf;
+use std::time::SystemTime;
 use store::{Shelf, Thing};
-use windows::core::{w, Result, BOOL, PCWSTR};
+use windows::core::{w, Result, BOOL};
 use windows::Win32::Foundation::*;
 use windows::Win32::Graphics::Gdi::*;
 use windows::Win32::System::Ole::{OleInitialize, RevokeDragDrop};
@@ -35,30 +43,20 @@ use windows::Win32::System::SystemInformation::{GetLocalTime, GetTickCount64};
 use windows::Win32::System::SystemServices::*;
 use windows::Win32::System::Threading::*;
 use windows::Win32::UI::HiDpi::*;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{RegisterHotKey, TrackMouseEvent, MOD_ALT, MOD_CONTROL, TME_LEAVE, TRACKMOUSEEVENT, VK_HOME};
 use windows::Win32::UI::Shell::*;
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const APPBAR: u32 = WM_APP + 1;
 const MIC: u32 = WM_APP + 2;
-const NEWS: u32 = WM_APP + 3;
+pub const NEWS: u32 = WM_APP + 3;
 const FULL_SCREEN: u8 = 1;
 const SCREEN_OFF: u8 = 2;
 const TICK: usize = 1;
 const NOTICE: usize = 2;
 const ANIMATE: usize = 3;
 const HINT: usize = 4;
-/// How long the Shelf takes to open out or close again.
-const GROW_MS: f32 = 300.0;
 pub const WM_MOUSELEAVE: u32 = 0x02A3;
-
-pub const BACK: u32 = 0x202226;
-pub const HOVER: u32 = 0x34373C;
-pub const TEXT: u32 = 0xF2F4F7;
-pub const LINE: u32 = 0xD6DAE0;
-pub const ON: u32 = 0x8CC8FF;
-const OFF: u32 = 0xFF9A8C;
-pub const HOT: u32 = 0xFFAB5E;
 
 const I_MIC: &str = "9 6 9 11 10 13 12 14 14 13 15 11 15 6 14 4 12 3 10 4 9 6;5 11 6 15 9 17.5 12 18 15 17.5 18 15 19 11;12 18 12 21";
 const I_MICOFF: &str = "9 9 9 11 10 13 12 14 14 13;15 10 15 6 14 4 12 3 10 4;5 11 6 15 9 17.5 12 18 16 17;12 18 12 21;4 3 20 21";
@@ -89,7 +87,7 @@ struct Item {
     what: What,
     side: Side,
     icon: &'static str,
-    color: u32,
+    color: K,
     /// A square of this colour in place of the icon.
     swatch: Option<u32>,
     text: String,
@@ -107,6 +105,16 @@ pub struct App {
     pub cfg: Config,
     pub shelf: Shelf,
     pub popup: Option<Popup>,
+    /// The Looks window, which can be open beside another.
+    pub editor: Option<editor::Editor>,
+    pub looks: Looks,
+    /// Earlier looks, newest last.
+    pub undo: Vec<Looks>,
+    /// What was wrong with the last look file.
+    pub look_notes: Vec<String>,
+    /// When the look file last changed, to notice edits made outside the dock.
+    look_time: Option<SystemTime>,
+    bar_shadow: Option<(RECT, Shadow)>,
     /// Something of ours is being dragged out, so the Shelf must not take it back in.
     pub sending: bool,
     pub reader: read::Reader,
@@ -115,7 +123,7 @@ pub struct App {
     pub recent: Recent,
     pub speed: Speed,
     /// The small window that names an icon the pointer rests on.
-    hint: Option<(HWND, Canvas)>,
+    hint: Option<HWND>,
     mic: Option<mic::Mic>,
     awake: bool,
     /// Why reading is paused: FULL_SCREEN, SCREEN_OFF, both or neither.
@@ -134,6 +142,8 @@ pub struct App {
     grown: f32,
     grown_at: u64,
     canvas: Option<Canvas>,
+    /// The margin above a floating bar.
+    above: i32,
     pub dpi: u32,
 }
 
@@ -192,6 +202,7 @@ impl App {
     /// One round of the timer, also run at once when a page opens or an item is switched on.
     pub fn update(&mut self) {
         self.read();
+        self.watch_look();
         self.refresh(false);
         if self.popup.as_ref().is_some_and(|p| matches!(p.view(), View::Page(_))) { self.draw_popup() }
     }
@@ -204,17 +215,17 @@ impl App {
             // Bits past the icon hold what to show; an item with nothing left falls back to its icon.
             let part = |bit: u8, t: Option<String>| t.filter(|_| s.has(bit));
             let join = |a: Option<String>, b: Option<String>| [a, b].into_iter().flatten().collect::<Vec<_>>().join("  ");
-            let (mut color, mut small, mut room) = (LINE, String::new(), "");
+            let (mut color, mut small, mut room) = (K::CIcon, String::new(), "");
             let mut art = icon(s.id);
             let text = match s.id {
                 Id::Mic => {
                     let Some(m) = &self.mic else { continue };
                     let off = m.muted();
-                    if off { (art, color) = (I_MICOFF, OFF) }
+                    if off { (art, color) = (I_MICOFF, K::COff) }
                     part(1, off.then(|| "Muted".into())).unwrap_or_default()
                 }
                 Id::Awake => {
-                    if self.awake { color = ON }
+                    if self.awake { color = K::COn }
                     part(1, self.awake.then(|| "Awake".into())).unwrap_or_default()
                 }
                 Id::Shelf => {
@@ -232,12 +243,12 @@ impl App {
                 Id::Text | Id::Colour | Id::Ruler => String::new(),
                 Id::Temps => {
                     let high = [r.cpu_temp, r.gpu_temp, r.ssd_temp].into_iter().flatten().max();
-                    if self.hot(high) { color = HOT }
+                    if self.hot(high) { color = K::CHot }
                     part(1, high.map(temp)).unwrap_or_default()
                 }
                 Id::Gpu => {
                     if r.gpu.is_none() && r.gpu_temp.is_none() { continue }
-                    if self.hot(r.gpu_temp) { color = HOT }
+                    if self.hot(r.gpu_temp) { color = K::CHot }
                     room = if s.has(2) && s.has(4) && r.gpu_temp.is_some() { "88%  88°C" } else { "88%" };
                     join(part(2, r.gpu.map(|v| format!("{v}%"))), part(4, r.gpu_temp.map(temp)))
                 }
@@ -248,11 +259,11 @@ impl App {
                 }
                 Id::Charge => {
                     if !self.reader.can_limit_charge() { continue }
-                    match self.cfg.charge { 80 => color = ON, 100 => art = I_FULL, _ => {} }
+                    match self.cfg.charge { 80 => color = K::COn, 100 => art = I_FULL, _ => {} }
                     String::new()
                 }
                 Id::Cpu => {
-                    if self.hot(r.cpu_temp) { color = HOT }
+                    if self.hot(r.cpu_temp) { color = K::CHot }
                     room = if s.has(2) && s.has(4) && r.cpu_temp.is_some() { "100%  88°C" } else { "100%" };
                     join(part(2, Some(r.cpu.map_or("...".into(), |c| format!("{c}%")))), part(4, r.cpu_temp.map(temp)))
                 }
@@ -263,13 +274,13 @@ impl App {
                 }
                 Id::Ssd => {
                     if r.ssd.is_none() && r.ssd_temp.is_none() { continue }
-                    if self.hot(r.ssd_temp) { color = HOT }
+                    if self.hot(r.ssd_temp) { color = K::CHot }
                     room = if s.has(2) && s.has(4) && r.ssd_temp.is_some() { "88%  88°C" } else { "" };
                     join(part(2, r.ssd.map(|v| format!("{v}%"))), part(4, r.ssd_temp.map(temp)))
                 }
                 Id::Battery => {
                     let Some((p, plugged)) = r.battery else { continue };
-                    if plugged { color = ON }
+                    if plugged { color = K::COn }
                     part(2, Some(format!("{p}%"))).unwrap_or_default()
                 }
                 Id::Clock => {
@@ -290,8 +301,15 @@ impl App {
                 _ => {}
             }
         }
-        v.push(Item { what: What::Gear, side: Side::Right, icon: I_GEAR, color: LINE, swatch: None, text: self.notice.clone().filter(|_| !v.iter().any(|i: &Item| i.what == What::Item(Id::Shelf))).unwrap_or_default(), small: String::new(), room: "" });
+        v.push(Item { what: What::Gear, side: Side::Right, icon: I_GEAR, color: K::CIcon, swatch: None, text: self.notice.clone().filter(|_| !v.iter().any(|i: &Item| i.what == What::Item(Id::Shelf))).unwrap_or_default(), small: String::new(), room: "" });
         v
+    }
+
+    /// Where the bar ends on the screen.
+    pub fn bar_end(&self) -> i32 {
+        let mut r = RECT::default();
+        unsafe { let _ = GetWindowRect(self.hwnd, &mut r); }
+        r.bottom
     }
 
     pub fn px(&self, v: i32) -> i32 {
@@ -306,7 +324,6 @@ impl App {
         }
         self.wanted = items;
         self.paint_canvas();
-        unsafe { let _ = InvalidateRect(Some(self.hwnd), None, false); }
     }
 
     fn paint_canvas(&mut self) {
@@ -315,44 +332,58 @@ impl App {
         if size.right <= 0 || size.bottom <= 0 {
             return;
         }
+        let (look, dpi) = (self.looks.all().clone(), self.dpi as i32);
+        let v = |k: K| (look.get(k) * dpi + 48) / 96;
+        let c = |k: K| look.colour(k);
         if self.canvas.as_ref().is_none_or(|c| (c.w, c.h) != (size.right, size.bottom)) {
-            self.canvas = Canvas::new(size.right, size.bottom, self.dpi, &[(12, 400), (10, 400)]);
+            self.canvas = Canvas::new(size.right, size.bottom, self.dpi, &look.font, &[(look.get(K::TextBar), look.get(K::WeightNormal)), (look.get(K::TextBarSmall), look.get(K::WeightNormal))]);
         }
-        let Some(c) = &self.canvas else { return };
-        let (pad, gap, art, edge) = (self.px(8), self.px(7), self.px(16), self.px(4));
-        let wide = |i: &Item| {
-            let mut w = pad * 2;
-            if !i.icon.is_empty() || i.swatch.is_some() { w += art }
+        let Some(mut canvas) = self.canvas.take() else { return };
+        canvas.thick = look.get(K::IconLine);
+        let (mut pad, gap, art, edge, between_items) = (v(K::BarPad), v(K::IconGap), v(K::IconBar).min(size.bottom), v(K::BarEdge), v(K::BarGap));
+        // Bare icons and squares sit closer together than readings do.
+        let side_of = |i: &Item, pad: i32| if i.text.is_empty() { pad * 3 / 4 } else { pad };
+        let wide = |i: &Item, pad: i32| {
+            let mut w = side_of(i, pad) * 2;
+            let mut any = !i.icon.is_empty() || i.swatch.is_some();
+            if any { w += art }
             for (font, t, room) in [(0, i.text.as_str(), i.room), (1, i.small.as_str(), "")] {
                 if t.is_empty() { continue }
-                if w > pad * 2 { w += gap }
-                w += c.width(font, t).max(c.width(font, room));
+                if any { w += gap }
+                any = true;
+                w += canvas.width(font, t).max(canvas.width(font, room));
             }
-            // Bare icons and squares sit closer together than readings do.
-            if i.text.is_empty() { w - pad / 2 } else { w }
+            w + between_items
         };
-        // When the screen is too narrow, the oldest recent picks go first, then the Shelf's own use.
+        // When the screen is too narrow, the Shelf's own use goes first, then up to half of the space inside items,
+        // then the oldest recent picks, then the Shelf's words.
         self.shown = self.wanted.clone();
-        while self.shown.iter().map(&wide).sum::<i32>() + edge * 4 > size.right {
+        let least = pad / 2;
+        while self.shown.iter().map(|i| wide(i, pad)).sum::<i32>() + edge * 4 > size.right {
+            if let Some(i) = self.shown.iter_mut().find(|i| !i.small.is_empty()) { i.small.clear(); continue }
+            if pad > least { pad -= 1; continue }
             if let Some(n) = self.shown.iter().rposition(|i| matches!(i.what, What::Recent(..))) { self.shown.remove(n); continue }
-            match self.shown.iter_mut().find(|i| !i.small.is_empty()) { Some(i) => i.small.clear(), None => break }
+            match self.shown.iter_mut().find(|i| i.side == Side::Middle && !i.text.is_empty()) { Some(i) => i.text.clear(), None => break }
         }
-        let widths: Vec<i32> = self.shown.iter().map(&wide).collect();
+        let widths: Vec<i32> = self.shown.iter().map(|i| wide(i, pad)).collect();
         let sum = |side| self.shown.iter().zip(&widths).filter(|(i, _)| i.side == side).map(|(_, w)| w).sum::<i32>();
-        let (mut a, mut b) = (edge, size.right - edge - sum(Side::Right));
-        self.middle = (a + sum(Side::Left) + edge, b - edge);
-        c.fill(size, BACK);
+        let (mut a, mut b) = (edge, size.right - edge - sum(Side::Right) + between_items);
+        self.middle = (a + sum(Side::Left) + edge, b - between_items - edge);
+        canvas.ground(size, v(K::RoundBar), c(K::CBar), if look.on(K::BarFloat) { v(K::Border) } else { 0 }, c(K::CBorder));
         self.places.clear();
+        let inset = v(K::BarInset).min(size.bottom / 3);
+        let round = v(K::RoundItem);
         for (n, (i, w)) in self.shown.iter().zip(&widths).enumerate() {
-            let mut r = RECT { top: self.px(1), bottom: size.bottom - self.px(1), ..Default::default() };
+            let w = w - between_items;
+            let mut r = RECT { top: inset, bottom: size.bottom - inset, ..Default::default() };
             let mut l = 0;
             match i.side {
-                Side::Left => { r.left = a; a += w; }
-                Side::Right => { r.left = b; b += w; }
+                Side::Left => { r.left = a; a += w + between_items; }
+                Side::Right => { r.left = b; b += w + between_items; }
                 Side::Middle => {
                     let free = (self.middle.1 - self.middle.0).max(0);
                     let ease = 1.0 - (1.0 - self.grown).powi(3);
-                    let wide = w.min(&free) + ((free - w).max(0) as f32 * ease) as i32;
+                    let wide = w.min(free) + ((free - w).max(0) as f32 * ease) as i32;
                     r.left = self.middle.0 + (free - wide) / 2;
                     l = (wide - w).max(0) / 2;
                     r.right = r.left + wide;
@@ -360,33 +391,97 @@ impl App {
             }
             if i.side != Side::Middle { r.right = r.left + w }
             if i.side == Side::Middle {
-                let (fill, line) = match self.drag { Some(true) => (0x2F6DA3, ON), Some(false) => (0x29435A, ON), None if self.hover == Some(n) => (HOVER, 0x6B727D), None => (0x2A2C30, 0x6B727D) };
-                c.round(r, self.px(4), fill);
-                c.outline(r, self.px(4), 1, line);
+                let (fill, line) = match self.drag {
+                    Some(true) => (c(K::CButtonOn), c(K::COn)),
+                    Some(false) => (between(c(K::CShelf), c(K::CButtonOn), 0.35), c(K::COn)),
+                    None => (c(if self.hover == Some(n) { K::CHover } else { K::CShelf }), c(K::CControl)),
+                };
+                canvas.round(r, round, fill);
+                canvas.outline(r, round, v(K::Border), line);
             } else if self.hover == Some(n) {
-                c.round(r, self.px(4), HOVER);
+                canvas.round(r, round, c(K::CHover));
             }
-            l += r.left + if i.text.is_empty() { pad * 3 / 4 } else { pad };
+            l += r.left + side_of(i, pad);
+            let mid = size.bottom / 2;
             if let Some(rgb) = i.swatch {
-                let b = RECT { left: l, top: (size.bottom - art) / 2, right: l + art, bottom: (size.bottom + art) / 2 };
-                c.round(b, self.px(3), rgb);
-                c.outline(b, self.px(3), 1, 0x9AA3B0);
+                let b = rect(l, (size.bottom - art) / 2, art, art);
+                canvas.round(b, round.min(art / 4), rgb);
+                canvas.outline(b, round.min(art / 4), self.px(1), c(K::CControl));
             }
             if !i.icon.is_empty() {
-                c.icon(i.icon, l, (size.bottom - art) / 2, art, i.color);
+                canvas.icon(i.icon, l, (size.bottom - art) / 2, art, c(i.color));
                 l += art + gap;
             }
-            c.text(0, &i.text, RECT { left: l, right: r.right - pad / 2, ..r }, TEXT);
+            let end = r.right - pad / 2;
+            canvas.text(0, &i.text, RECT { left: l, right: end, top: mid, bottom: mid }, c(K::CText));
             if !i.small.is_empty() {
-                l += c.width(0, &i.text).max(c.width(0, i.room)) + gap;
-                c.text(1, &i.small, RECT { left: l, right: r.right - pad / 2, ..r }, 0xBCC4CF);
+                l += canvas.width(0, &i.text).max(canvas.width(0, i.room)) + gap;
+                canvas.text(1, &i.small, RECT { left: l, right: end, top: mid, bottom: mid }, c(K::CLabel));
             }
             self.places.push(r);
         }
+        layer::show(self.hwnd, &canvas, None, canvas.w, canvas.h);
+        self.canvas = Some(canvas);
     }
 
+    /// The item at a place, or the nearest one when small items have a larger touch area.
     fn at(&self, x: i32) -> Option<usize> {
-        self.places.iter().position(|r| (r.left..r.right).contains(&x))
+        let touch = self.px(self.looks.all().get(K::TouchSize));
+        self.places.iter().position(|r| (r.left..r.right).contains(&x)).or_else(|| {
+            let far = |r: &RECT| { let d = (r.left - x).max(x - r.right + 1); (d <= (touch - (r.right - r.left)) / 2).then_some(d) };
+            self.places.iter().enumerate().filter_map(|(n, r)| Some((far(r)?, n))).min().map(|f| f.1)
+        })
+    }
+
+    /// Shows new values everywhere. Until a change is `done`, nothing is saved and other windows aren't moved.
+    pub fn looks_changed(&mut self, done: bool) {
+        self.canvas = None;
+        self.place(done);
+        self.reshape_popup();
+        if done {
+            if !save("looks.json", &self.looks.json()) { self.say("Looks not saved".into()) }
+            self.look_time = look_time();
+        }
+        self.draw_editor();
+    }
+
+    /// Reads the look file at start.
+    fn load_look(&mut self) {
+        self.look_time = look_time();
+        let text = load("looks.json");
+        if !text.is_empty() { self.read_look(&text) }
+    }
+
+    fn read_look(&mut self, text: &str) {
+        let mut new = Looks::default();
+        match new.read(text) {
+            Ok(bad) => {
+                self.looks = new;
+                if let Some(b) = bad.first() { self.say_for(format!("looks.json: skipped {b}"), 8000) }
+                self.look_notes = bad.into_iter().map(|b| format!("Skipped {b}")).collect();
+            }
+            // Kept beside it, because the next change made in the dock would write over it.
+            Err(why) => {
+                save("looks-not-read.json", text);
+                self.say_for(format!("looks.json not read, {why}"), 8000);
+                self.look_notes = vec![format!("looks.json was not read, {why}. A copy is in looks-not-read.json.")];
+            }
+        }
+    }
+
+    /// Takes over changes made to the look file with another program.
+    fn watch_look(&mut self) {
+        let now = look_time();
+        if now.is_none() || now == self.look_time { return }
+        self.look_time = now;
+        let text = load("looks.json");
+        if text.is_empty() { return } // still being written
+        self.remember();
+        self.read_look(&text);
+        self.canvas = None;
+        self.place(true);
+        self.reshape_popup();
+        self.draw_editor();
     }
 
     pub fn timer(&self) {
@@ -412,9 +507,11 @@ impl App {
         }
     }
 
-    pub fn say(&mut self, s: String) {
+    pub fn say(&mut self, s: String) { self.say_for(s, 1500) }
+
+    fn say_for(&mut self, s: String, ms: u32) {
         self.notice = Some(s);
-        unsafe { SetTimer(Some(self.hwnd), NOTICE, 1500, None); }
+        unsafe { SetTimer(Some(self.hwnd), NOTICE, ms, None); }
         self.refresh(false);
     }
 
@@ -455,7 +552,8 @@ impl App {
         unsafe { let _ = SystemParametersInfoW(SPI_GETCLIENTAREAANIMATION, 0, Some(&mut wanted as *mut _ as *mut _), SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0)); }
         let goal = if self.drag == Some(true) { 1.0 } else { 0.0 };
         let now = unsafe { GetTickCount64() };
-        let step = if self.cfg.animate && wanted.as_bool() { (now - self.grown_at) as f32 / GROW_MS } else { 1.0 };
+        let whole = self.looks.all().get(K::Slide);
+        let step = if self.cfg.animate && wanted.as_bool() && whole > 0 { (now - self.grown_at) as f32 / whole as f32 } else { 1.0 };
         self.grown_at = now;
         self.grown = if goal > self.grown { (self.grown + step).min(goal) } else { (self.grown - step).max(goal) };
         unsafe {
@@ -538,6 +636,8 @@ impl App {
                 self.copy_text(&t, "Text copied".into());
             }
             News::NoText(why) => self.say(why.into()),
+            News::Import(p) => self.import_look(&p),
+            News::Export(p) => self.export_look(&p),
             News::Down(v) => self.speed.down = Some(v),
             News::Up(v) => self.speed.up = Some(v),
             News::SpeedDone { ok } => (self.speed.busy, self.speed.failed) = (false, !ok),
@@ -567,44 +667,70 @@ impl App {
     fn show_hint(&mut self) {
         let (Some(s), Some(r)) = (self.hint_text(), self.hover.and_then(|n| self.places.get(n)).copied()) else { return };
         let (Some(bar), true) = (&self.canvas, self.popup.is_none() && self.drag.is_none()) else { return };
-        let w = (bar.width(0, &s) + self.px(18)).min(self.px(420));
-        let h = self.px(26);
-        let Some(c) = Canvas::new(w, h, self.dpi, &[(12, 400)]) else { return };
-        let all = RECT { right: w, bottom: h, ..Default::default() };
-        c.fill(all, 0x2F3238);
-        c.outline(all, 0, 1, 0x5A606B);
-        c.text(0, &s, RECT { left: self.px(9), right: w - self.px(4), ..all }, TEXT);
+        let l = self.looks.all();
+        let v = |k: K| self.px(l.get(k));
+        let pad = v(K::ButtonPad);
+        let (w, h) = ((bar.width(0, &s) + pad * 2 + 2).min(self.px(420).max(bar.width(0, "Copy")  * 12)), bar.height(0) + pad);
+        let Some(c) = Canvas::new(w, h, self.dpi, &l.font, &[(l.get(K::TextBar), l.get(K::WeightNormal))]) else { return };
+        c.ground(rect(0, 0, w, h), v(K::RoundButton), l.colour(K::CPopup), v(K::Border), l.colour(K::CBorder));
+        c.text(0, &s, rect(pad, 0, w - pad - pad / 2, h), l.colour(K::CText));
         unsafe {
             let mut top = RECT::default();
             let _ = GetWindowRect(self.hwnd, &mut top);
             let x = (top.left + (r.left + r.right - w) / 2).clamp(top.left + 2, (top.right - w - 2).max(top.left + 2));
             let Ok(module) = GetModuleHandleW(None) else { return };
-            let Ok(hwnd) = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("LightDockHint"), None, WS_POPUP, x, top.bottom + self.px(4), w, h, None, None, Some(module.into()), None) else { return };
-            self.hint = Some((hwnd, c));
+            let Ok(hwnd) = CreateWindowExW(layer::STYLE | WS_EX_NOACTIVATE | WS_EX_TRANSPARENT, w!("LightDockShadow"), None, WS_POPUP, x, top.bottom + self.px(4), w, h, None, None, Some(module.into()), None) else { return };
+            layer::show(hwnd, &c, None, w, h);
+            self.hint = Some(hwnd);
             let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         }
     }
 
-    /// Reserves a strip along the top edge, the way the taskbar does along the bottom.
-    fn place(&mut self) {
+    /// The screen or what other programs reserve changed: everything finds its place again.
+    fn replace(&mut self) {
+        self.place(true);
+        self.reshape_popup();
+        self.draw_editor();
+    }
+
+    /// Reserves a strip along the top edge, the way the taskbar does along the bottom, and puts the bar in it.
+    /// Without `reserve` only the bar itself changes, so other windows don't jump while a slider moves.
+    fn place(&mut self, reserve: bool) {
+        let l = self.looks.all();
         unsafe {
             self.dpi = GetDpiForWindow(self.hwnd).max(96);
             let mut m = MONITORINFO { cbSize: size_of::<MONITORINFO>() as u32, ..Default::default() };
             let _ = GetMonitorInfoW(MonitorFromWindow(self.hwnd, MONITOR_DEFAULTTOPRIMARY), &mut m);
-            let h = self.px(25);
+            let float = |k: K| if l.on(K::BarFloat) { self.px(l.get(k)) } else { 0 };
+            let (h, side, above, below) = (self.px(l.get(K::BarHeight)), float(K::BarSides), float(K::BarTop), float(K::BarBottom));
             let mut d = bar(self.hwnd);
             d.uEdge = ABE_TOP;
             d.rc = m.rcMonitor;
-            d.rc.bottom = d.rc.top + h;
-            SHAppBarMessage(ABM_QUERYPOS, &mut d);
-            d.rc.bottom = d.rc.top + h;
-            SHAppBarMessage(ABM_SETPOS, &mut d);
-            let _ = MoveWindow(self.hwnd, d.rc.left, d.rc.top, d.rc.right - d.rc.left, h, true);
+            d.rc.bottom = d.rc.top + h + above + below;
+            if reserve {
+                SHAppBarMessage(ABM_QUERYPOS, &mut d);
+                d.rc.bottom = d.rc.top + h + above + below;
+                SHAppBarMessage(ABM_SETPOS, &mut d);
+            } else {
+                let mut now = RECT::default();
+                let _ = GetWindowRect(self.hwnd, &mut now);
+                d.rc.top = now.top - self.above;
+            }
+            self.above = above;
+            let side = side.min((d.rc.right - d.rc.left) / 3);
+            let r = rect(d.rc.left + side, d.rc.top + above, d.rc.right - d.rc.left - side * 2, h);
+            let _ = MoveWindow(self.hwnd, r.left, r.top, r.right - r.left, h, false);
+            if self.bar_shadow.as_ref().is_none_or(|s| s.0 != r) || !reserve || self.canvas.is_none() {
+                self.bar_shadow = Shadow::around(Some(self.hwnd), r, self.px(l.get(K::RoundBar)), self.px(l.get(K::ShadowBar)), l.colour(K::CShadow)).map(|s| (r, s));
+            }
+            layer::glass(self.hwnd, l.on(K::Glass), l.get(K::RoundBar) > 0);
         }
         self.canvas = None;
         self.refresh(true);
     }
 }
+
+fn look_time() -> Option<SystemTime> { std::fs::metadata(saved("looks.json")?).ok()?.modified().ok() }
 
 fn bar(hwnd: HWND) -> APPBARDATA {
     APPBARDATA { cbSize: size_of::<APPBARDATA>() as u32, hWnd: hwnd, uCallbackMessage: APPBAR, ..Default::default() }
@@ -615,29 +741,11 @@ pub fn with<R>(f: impl FnOnce(&mut App) -> R) -> Option<R> {
     APP.with(|a| a.try_borrow_mut().ok()?.as_mut().map(f))
 }
 
-/// Shows a menu at the pointer and returns the number picked, or 0. An entry numbered 0 is a
-/// plain label. The menu runs its own message loop, so the app must not be borrowed here.
-pub fn choose(hwnd: HWND, entries: &[(usize, String)]) -> usize {
-    unsafe {
-        let Ok(m) = CreatePopupMenu() else { return 0 };
-        for (n, label) in entries {
-            // "&" marks a shortcut letter in menus and a tab starts a second column, so neither is passed as is.
-            let u: Vec<u16> = label.replace('&', "&&").replace('\t', " ").encode_utf16().chain([0]).collect();
-            let _ = AppendMenuW(m, if *n == 0 { MF_STRING | MF_GRAYED } else { MF_STRING }, *n, PCWSTR(u.as_ptr()));
-        }
-        let mut p = POINT::default();
-        let _ = GetCursorPos(&mut p);
-        let _ = SetForegroundWindow(hwnd);
-        let pick = TrackPopupMenu(m, TPM_RETURNCMD | TPM_NONOTIFY, p.x, p.y, None, hwnd, None).0;
-        let _ = DestroyMenu(m);
-        pick.max(0) as usize
-    }
-}
-
 /// Called by the picker once its overlay is gone.
 pub fn picked(p: Picked) {
     with(|a| match p {
         Picked::Colour(c) => {
+            if a.picked_for_look(c) { return }
             a.recent.add_colour(c);
             a.save_recent();
             a.copy_recent(Id::Colour, 0);
@@ -652,13 +760,13 @@ pub fn picked(p: Picked) {
 
 fn drop_hint() {
     // Taken out first: destroying a window sends messages that need the app again.
-    if let Some((h, _)) = with(|a| {
+    if let Some(h) = with(|a| {
         unsafe { let _ = KillTimer(Some(a.hwnd), HINT); }
         a.hint.take()
     }).flatten() { unsafe { let _ = DestroyWindow(h); } }
 }
 
-fn recent_menu(hwnd: HWND, id: Id, n: usize) {
+fn recent_menu(id: Id, n: usize) {
     // Each entry: what the menu says, what is copied, and what the bar then says.
     let Some(entries) = with(|a| {
         if id == Id::Colour { return Some(recent::forms(*a.recent.colours.get(n)?).into_iter().map(|(name, s)| (format!("Copy {name}   {s}"), s.clone(), format!("Copied {s}"))).collect::<Vec<_>>()) }
@@ -674,7 +782,7 @@ fn recent_menu(hwnd: HWND, id: Id, n: usize) {
     let mut list: Vec<(usize, String)> = entries.iter().enumerate().map(|(i, e)| (i + 1, e.0.clone())).collect();
     let gone = list.len() + 1;
     list.push((gone, "Remove from the dock".into()));
-    let pick = choose(hwnd, &list);
+    let pick = choose(&list);
     with(|a| {
         if let Some((_, s, said)) = pick.checked_sub(1).and_then(|p| entries.get(p)) { a.copy_text(s, said.clone()) }
         // New text can arrive while the menu is open, so find the same entry again before removing it.
@@ -686,13 +794,14 @@ fn recent_menu(hwnd: HWND, id: Id, n: usize) {
 
 fn menu(hwnd: HWND, x: i32) {
     let what = with(|a| a.at(x).map(|i| a.shown[i].what)).flatten();
-    if let Some(What::Recent(id, n)) = what { return recent_menu(hwnd, id, n) }
+    if let Some(What::Recent(id, n)) = what { return recent_menu(id, n) }
     let mut list = Vec::new();
     if let Some(What::Item(id)) = what { list.push((1, format!("Hide {}", kind(id).name))) }
-    list.extend([(2, "Dock settings".into()), (3, "Close the dock".into())]);
-    match (choose(hwnd, &list), what) {
+    list.extend([(2, "Dock settings".into()), (4, "Looks".into()), (3, "Close the dock".into())]);
+    match (choose(&list), what) {
         (1, Some(What::Item(id))) => { with(|a| { a.cfg.slot(id).on = false; a.changed(); a.draw_popup(); }); }
         (2, _) => popup::open(View::Settings),
+        (4, _) => popup::open(View::Looks),
         (3, _) => unsafe { let _ = DestroyWindow(hwnd); },
         _ => {}
     }
@@ -737,10 +846,12 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 with(|a| a.pause(FULL_SCREEN, full));
                 unsafe { let _ = SetWindowPos(hwnd, Some(if full { HWND_BOTTOM } else { HWND_TOPMOST }), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE); }
             }
-            ABN_POSCHANGED => { popup::close(); with(|a| a.place()); }
+            ABN_POSCHANGED => { with(|a| a.replace()); }
             _ => {}
         },
-        WM_DISPLAYCHANGE | WM_DPICHANGED => { popup::close(); with(|a| a.place()); }
+        WM_DISPLAYCHANGE | WM_DPICHANGED => { with(|a| a.replace()); }
+        // The way back from a look that can't be read.
+        WM_HOTKEY => { with(|a| { a.remember(); a.looks = Looks::default(); a.look_notes.clear(); a.looks_changed(true); a.say("Normal look is back".into()); }); }
         WM_POWERBROADCAST => {
             if wp.0 as u32 == PBT_POWERSETTINGCHANGE && lp.0 != 0 {
                 // Windows guarantees this points at a POWERBROADCAST_SETTING for this message.
@@ -783,15 +894,9 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             None => {}
         },
         WM_RBUTTONUP => { drop_hint(); menu(hwnd, x) }
-        WM_ERASEBKGND => return LRESULT(1),
-        WM_PAINT => unsafe {
-            let mut p = PAINTSTRUCT::default();
-            let dc = BeginPaint(hwnd, &mut p);
-            with(|a| if let Some(c) = &a.canvas { let _ = BitBlt(dc, 0, 0, c.w, c.h, Some(c.dc), 0, 0, SRCCOPY); });
-            let _ = EndPaint(hwnd, &p);
-        },
         WM_DESTROY => unsafe {
             popup::close();
+            editor::close();
             pick::close();
             ruler::close();
             drop_hint();
@@ -800,18 +905,6 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             PostQuitMessage(0);
         },
         _ => return unsafe { DefWindowProcW(hwnd, msg, wp, lp) },
-    }
-    LRESULT(0)
-}
-
-/// The small window that names an icon. It only shows its picture.
-extern "system" fn hint_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg != WM_PAINT { return unsafe { DefWindowProcW(hwnd, msg, wp, lp) } }
-    unsafe {
-        let mut p = PAINTSTRUCT::default();
-        let dc = BeginPaint(hwnd, &mut p);
-        with(|a| if let Some((_, c)) = &a.hint { let _ = BitBlt(dc, 0, 0, c.w, c.h, Some(c.dc), 0, 0, SRCCOPY); });
-        let _ = EndPaint(hwnd, &p);
     }
     LRESULT(0)
 }
@@ -832,24 +925,26 @@ fn main() -> Result<()> {
         let module = GetModuleHandleW(None)?;
         let class = WNDCLASSW { lpfnWndProc: Some(wndproc), hInstance: module.into(), lpszClassName: w!("LightDock"), hCursor: LoadCursorW(None, IDC_ARROW)?, ..Default::default() };
         RegisterClassW(&class);
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(hint_proc), hInstance: module.into(), lpszClassName: w!("LightDockHint"), ..Default::default() });
+        layer::register(module.into());
+        menu::register(module.into(), class.hCursor);
         pick::register(module.into());
         ruler::register(module.into());
         popup::register(module.into(), class.hCursor);
-        let hwnd = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_TOPMOST | WS_EX_NOACTIVATE, w!("LightDock"), w!("Light dock"), WS_POPUP, 0, 0, 100, 25, None, None, Some(module.into()), None)?;
+        let hwnd = CreateWindowExW(layer::STYLE | WS_EX_NOACTIVATE, w!("LightDock"), w!("Light dock"), WS_POPUP, 0, 0, 100, 25, None, None, Some(module.into()), None)?;
 
         let mut app = App {
-            hwnd, cfg: Config::parse(&load("settings.txt")), shelf: Shelf::parse(&load("shelf.txt")), popup: None, sending: false,
+            hwnd, cfg: Config::parse(&load("settings.txt")), shelf: Shelf::parse(&load("shelf.txt")), popup: None, editor: None, looks: Looks::default(), undo: Vec::new(), look_notes: Vec::new(), look_time: None, bar_shadow: None, sending: false,
             reader: read::Reader::new(), need: read::Need::default(), detail: Default::default(), recent: Recent::parse(&load("colours.txt")), speed: Speed::default(), hint: None, mic: mic::Mic::open(hwnd, MIC).ok(), awake: false, paused: 0, hover: None, notice: None,
-            wanted: Vec::new(), shown: Vec::new(), places: Vec::new(), middle: (0, 0), drag: None, grown: 0.0, grown_at: 0, canvas: None, dpi: 96,
+            wanted: Vec::new(), shown: Vec::new(), places: Vec::new(), middle: (0, 0), drag: None, grown: 0.0, grown_at: 0, canvas: None, above: 0, dpi: 96,
         };
         app.reader.battery();
         app.read();
         SHAppBarMessage(ABM_NEW, &mut bar(hwnd));
         APP.with(|a| *a.borrow_mut() = Some(app));
-        with(|a| { a.place(); a.timer(); a.keep_charge_limit(); });
+        with(|a| { a.load_look(); a.place(true); a.timer(); a.keep_charge_limit(); });
         let _ = ShowWindow(hwnd, SW_SHOWNOACTIVATE);
         let _ = drag::accept(hwnd, BarDrops);
+        let _ = RegisterHotKey(Some(hwnd), 1, MOD_CONTROL | MOD_ALT, VK_HOME.0 as u32);
         for id in [&GUID_CONSOLE_DISPLAY_STATE, &GUID_BATTERY_PERCENTAGE_REMAINING, &GUID_ACDC_POWER_SOURCE] {
             let _ = RegisterPowerSettingNotification(hwnd.into(), id, DEVICE_NOTIFY_WINDOW_HANDLE);
         }

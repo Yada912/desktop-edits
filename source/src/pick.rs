@@ -3,7 +3,8 @@
 use crate::draw::Canvas;
 use crate::helper::Picture;
 use crate::recent::hex;
-use crate::{with, LINE, ON, TEXT};
+use crate::looks::{Look, K};
+use crate::with;
 use std::cell::RefCell;
 use windows::core::w;
 use windows::Win32::Foundation::*;
@@ -28,6 +29,7 @@ struct Overlay {
     /// The same picture, darker, for everything outside the box being drawn.
     dim: Option<Canvas>,
     lens: Option<Canvas>,
+    look: Look,
     from: Option<(i32, i32)>,
     at: (i32, i32),
 }
@@ -48,10 +50,11 @@ pub fn register(module: HINSTANCE) {
 /// Covers every screen with a still of itself.
 pub fn open(tool: Tool) -> Option<()> {
     if over(|_| ()).is_some() { return None }
-    let dpi = with(|a| a.dpi)?;
+    let (dpi, look) = with(|a| (a.dpi, a.looks.all().clone()))?;
+    let font = [(look.get(K::TextNormal), look.get(K::WeightNormal))];
     unsafe {
         let [x, y, w, h] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|m| GetSystemMetrics(m));
-        let shot = Canvas::new(w, h, dpi, &[(14, 400)])?;
+        let shot = Canvas::new(w, h, dpi, &look.font, &font)?;
         let screen = GetDC(None);
         let got = BitBlt(shot.dc, 0, 0, w, h, Some(screen), x, y, SRCCOPY);
         ReleaseDC(None, screen);
@@ -63,25 +66,26 @@ pub fn open(tool: Tool) -> Option<()> {
         let px = |v: i32| (v * dpi as i32 + 48) / 96;
         let (mut dim, mut lens) = (None, None);
         if tool == Tool::Text {
-            if let Some(d) = Canvas::new(w, h, dpi, &[(14, 400)]) {
+            if let Some(d) = Canvas::new(w, h, dpi, &look.font, &font) {
                 let all = RECT { right: w, bottom: h, ..Default::default() };
                 d.each(all, |x, y, p| *p = shot.pixel(x, y) >> 1 & 0x7F7F7F);
                 let s = "Drag a box over the text to copy. Esc cancels.";
                 let wide = d.width(0, s) + px(32);
                 // In the middle of the main screen, which starts at 0,0 on the desktop.
                 let left = -x + (GetSystemMetrics(SM_CXSCREEN) - wide) / 2;
-                let r = RECT { left, top: -y + px(48), right: left + wide, bottom: -y + px(84) };
-                d.round(r, px(6), crate::BACK);
-                d.outline(r, px(6), 1, 0x6B727D);
-                d.text(0, s, RECT { left: left + px(16), ..r }, TEXT);
+                let (top, q) = (-y + px(look.get(K::BarHeight) + 24), px(look.get(K::RoundPopup)));
+                let r = RECT { left, top, right: left + wide, bottom: top + d.height(0) + px(look.get(K::ButtonPad)) * 2 };
+                d.round(r, q, look.colour(K::CPopup));
+                d.outline(r, q, px(look.get(K::Border)), look.colour(K::CBorder));
+                d.text(0, s, RECT { left: left + px(16), ..r }, look.colour(K::CText));
                 dim = Some(d);
             }
         } else {
-            lens = Canvas::new(SEEN * ZOOM + 2, SEEN * ZOOM + 2 + px(28), dpi, &[(14, 400)]);
+            lens = Canvas::new(SEEN * ZOOM + 2, SEEN * ZOOM + 2 + px(look.get(K::TextNormal) * 2), dpi, &look.font, &font);
         }
         let mut p = POINT::default();
         let _ = GetCursorPos(&mut p);
-        let o = Overlay { tool, hwnd, shot, dim, lens, from: None, at: (p.x - x, p.y - y) };
+        let o = Overlay { tool, hwnd, shot, dim, lens, look, from: None, at: (p.x - x, p.y - y) };
         OVER.with(|c| *c.borrow_mut() = Some(o));
         over(|o| o.magnify());
         let _ = ShowWindow(hwnd, SW_SHOW);
@@ -111,7 +115,7 @@ impl Overlay {
     fn magnify(&self) {
         let Some(l) = &self.lens else { return };
         let side = SEEN * ZOOM + 2;
-        l.fill(RECT { right: l.w, bottom: l.h, ..Default::default() }, crate::BACK);
+        l.fill(RECT { right: l.w, bottom: l.h, ..Default::default() }, self.look.colour(K::CPopup) & 0xFF_FFFF);
         for y in 0..SEEN {
             for x in 0..SEEN {
                 let c = self.shot.pixel(self.at.0 + x - SEEN / 2, self.at.1 + y - SEEN / 2);
@@ -122,9 +126,9 @@ impl Overlay {
         let m = SEEN / 2 * ZOOM;
         l.outline(RECT { left: m, top: m, right: m + ZOOM + 2, bottom: m + ZOOM + 2 }, 0, 1, 0);
         l.outline(RECT { left: m - 1, top: m - 1, right: m + ZOOM + 3, bottom: m + ZOOM + 3 }, 0, 1, 0xFFFFFF);
-        l.outline(RECT { right: l.w, bottom: l.h, ..Default::default() }, 0, 1, LINE);
+        l.outline(RECT { right: l.w, bottom: l.h, ..Default::default() }, 0, 1, self.look.colour(K::CIcon));
         let s = hex(self.shot.pixel(self.at.0, self.at.1));
-        l.text(0, &s, RECT { left: (l.w - l.width(0, &s)) / 2, top: side, right: l.w, bottom: l.h - 2 }, TEXT);
+        l.text(0, &s, RECT { left: (l.w - l.width(0, &s)) / 2, top: side, right: l.w, bottom: l.h - 2 }, self.look.colour(K::CText));
     }
 
     fn redraw(&self, r: Option<RECT>) {
@@ -152,7 +156,7 @@ impl Overlay {
                 None => {
                     put(&self.shot, r, r.left, r.top);
                     unsafe {
-                        let b = CreateSolidBrush(crate::draw::bgr(ON));
+                        let b = CreateSolidBrush(crate::draw::bgr(self.look.colour(K::COn)));
                         FrameRect(dc, &r, b);
                         let _ = DeleteObject(b.into());
                     }

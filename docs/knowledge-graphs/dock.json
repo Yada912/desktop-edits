@@ -1,0 +1,519 @@
+{
+ "id": "dock",
+ "title": "Dock",
+ "about": "What you click, the code behind it, and what that code relies on.",
+ "columns": [
+  "On the bar",
+  "Windows it opens",
+  "Code",
+  "Saved on the laptop",
+  "Relies on"
+ ],
+ "nodes": [
+  {
+   "id": "shelf",
+   "column": "On the bar",
+   "name": "Shelf",
+   "state": "built",
+   "note": "Keeps files, links and text. Opens out while you drag something over it. Shows the dock's own memory and CPU use."
+  },
+  {
+   "id": "text",
+   "column": "On the bar",
+   "name": "Text grabber",
+   "state": "built",
+   "note": "Drag a box over the screen to copy its text. Recent texts sit beside it.",
+   "laptop": true
+  },
+  {
+   "id": "colour",
+   "column": "On the bar",
+   "name": "Colour picker",
+   "state": "built",
+   "note": "Magnifier that copies a colour. Right-click a recent one for HEX, RGB, HSL or HSV."
+  },
+  {
+   "id": "ruler",
+   "column": "On the bar",
+   "name": "Screen ruler",
+   "state": "built",
+   "note": "A real-life size rectangle for measuring paper. Step 2 adds automatic size and click to copy.",
+   "laptop": true
+  },
+  {
+   "id": "pixel",
+   "column": "On the bar",
+   "name": "Pixel ruler",
+   "state": "planned",
+   "note": "A cross that runs to the nearest colour edges. Each click pins a measurement until you close it."
+  },
+  {
+   "id": "readings",
+   "column": "On the bar",
+   "name": "Readings and pages",
+   "state": "built",
+   "note": "CPU, RAM, graphics, SSD, battery, send, receive and temperatures. Clicking one opens a graph page.",
+   "laptop": true
+  },
+  {
+   "id": "speed",
+   "column": "On the bar",
+   "name": "Speed test",
+   "state": "built",
+   "note": "Measures download and upload only when you press the button.",
+   "laptop": true
+  },
+  {
+   "id": "charge",
+   "column": "On the bar",
+   "name": "Charge limit",
+   "state": "built",
+   "note": "Switches between 80% and 100%.",
+   "laptop": true
+  },
+  {
+   "id": "quick",
+   "column": "On the bar",
+   "name": "Mic, keep awake, clock",
+   "state": "built",
+   "note": "Mute the microphone, keep the laptop awake, copy the time with seconds.",
+   "laptop": true
+  },
+  {
+   "id": "rec",
+   "column": "On the bar",
+   "name": "Record button",
+   "state": "planned",
+   "note": "Starts and stops the separate recorder, with a red dot and the time."
+  },
+  {
+   "id": "cam",
+   "column": "On the bar",
+   "name": "Camera button",
+   "state": "later",
+   "note": "Comes with the camera program."
+  },
+  {
+   "id": "settings",
+   "column": "Windows it opens",
+   "name": "Dock settings",
+   "state": "built",
+   "note": "Which items show, where, and how much of each."
+  },
+  {
+   "id": "lookswin",
+   "column": "Windows it opens",
+   "name": "Looks window",
+   "state": "built",
+   "note": "Quick has one tiny-to-spacious slider. Everything lists each value."
+  },
+  {
+   "id": "popup",
+   "column": "Windows it opens",
+   "name": "Popups",
+   "state": "built",
+   "note": "The Shelf, settings and pages share one window type. It is made on opening and freed on closing."
+  },
+  {
+   "id": "menu",
+   "column": "Windows it opens",
+   "name": "Right-click menus",
+   "state": "built",
+   "note": "Our own since 0.5, so Looks can change them."
+  },
+  {
+   "id": "over",
+   "column": "Windows it opens",
+   "name": "Screen overlay",
+   "state": "built",
+   "note": "A still picture of the screen used by the text grabber and colour picker."
+  },
+  {
+   "id": "main",
+   "column": "Code",
+   "name": "main.rs",
+   "state": "built",
+   "note": "The bar itself, its one timer, clicks and messages."
+  },
+  {
+   "id": "popuprs",
+   "column": "Code",
+   "name": "popup.rs",
+   "state": "built",
+   "note": "Draws the Shelf, settings and pages."
+  },
+  {
+   "id": "looksrs",
+   "column": "Code",
+   "name": "looks.rs",
+   "state": "built",
+   "note": "Every size and colour with its limits, presets, and reading and writing JSON."
+  },
+  {
+   "id": "editorrs",
+   "column": "Code",
+   "name": "editor.rs",
+   "state": "built",
+   "note": "The Looks window: sliders, typed values, colour mixing, undo."
+  },
+  {
+   "id": "layerrs",
+   "column": "Code",
+   "name": "layer.rs, menu.rs",
+   "state": "built",
+   "note": "See-through windows, shadows, frosted glass and the right-click menus."
+  },
+  {
+   "id": "drawrs",
+   "column": "Code",
+   "name": "draw.rs",
+   "state": "built",
+   "note": "Text, icons, round boxes and graphs."
+  },
+  {
+   "id": "readrs",
+   "column": "Code",
+   "name": "read.rs, detail.rs, gpu.rs",
+   "state": "built",
+   "note": "Take the readings. Hidden items are not read."
+  },
+  {
+   "id": "rulerrs",
+   "column": "Code",
+   "name": "ruler.rs, measure.rs",
+   "state": "built",
+   "note": "The ruler window and its sums."
+  },
+  {
+   "id": "pickrs",
+   "column": "Code",
+   "name": "pick.rs, recent.rs",
+   "state": "built",
+   "note": "The overlay and the lists of recent picks."
+  },
+  {
+   "id": "storers",
+   "column": "Code",
+   "name": "store.rs, drag.rs",
+   "state": "built",
+   "note": "The Shelf's list, dragging and the clipboard."
+  },
+  {
+   "id": "config",
+   "column": "Code",
+   "name": "config.rs",
+   "state": "built",
+   "note": "Which items are on the bar."
+  },
+  {
+   "id": "helper",
+   "column": "Code",
+   "name": "helper.rs",
+   "state": "built",
+   "note": "Runs text reading and the speed test in a short-lived second copy, so their memory is given back."
+  },
+  {
+   "id": "mic",
+   "column": "Code",
+   "name": "mic.rs",
+   "state": "built",
+   "note": "Reads and switches the microphone's mute."
+  },
+  {
+   "id": "f_set",
+   "column": "Saved on the laptop",
+   "name": "settings.txt",
+   "state": "built",
+   "note": "Items, order, units and the charge limit."
+  },
+  {
+   "id": "f_look",
+   "column": "Saved on the laptop",
+   "name": "looks.json",
+   "state": "built",
+   "note": "Readable and editable by hand. Reloads when saved."
+  },
+  {
+   "id": "f_shelf",
+   "column": "Saved on the laptop",
+   "name": "shelf.txt",
+   "state": "built",
+   "note": "Links to files, and kept text. Removing an item never touches the file."
+  },
+  {
+   "id": "f_col",
+   "column": "Saved on the laptop",
+   "name": "colours.txt",
+   "state": "built",
+   "note": "Recent colours. Recent texts are never saved."
+  },
+  {
+   "id": "f_rule",
+   "column": "Saved on the laptop",
+   "name": "ruler.txt",
+   "state": "built",
+   "note": "Each screen's true scale."
+  },
+  {
+   "id": "asus",
+   "column": "Relies on",
+   "name": "ASUS driver",
+   "state": "built",
+   "note": "CPU temperature, fan and charge limit, the way G-Helper does it.",
+   "laptop": true
+  },
+  {
+   "id": "win",
+   "column": "Relies on",
+   "name": "Windows counters",
+   "state": "built",
+   "note": "CPU, memory, network, disk and battery."
+  },
+  {
+   "id": "gfx",
+   "column": "Relies on",
+   "name": "Graphics driver",
+   "state": "built",
+   "note": "Graphics use and temperature.",
+   "laptop": true
+  },
+  {
+   "id": "ocr",
+   "column": "Relies on",
+   "name": "Windows text reading",
+   "state": "built",
+   "note": "Reads text from a picture on the laptop itself.",
+   "laptop": true
+  },
+  {
+   "id": "cf",
+   "column": "Relies on",
+   "name": "Cloudflare",
+   "state": "built",
+   "note": "The only internet use, and only during a speed test.",
+   "laptop": true
+  },
+  {
+   "id": "edid",
+   "column": "Relies on",
+   "name": "Screen's stored size",
+   "state": "planned",
+   "note": "The physical size the screen reports. Used for automatic ruler size.",
+   "laptop": true
+  },
+  {
+   "id": "recprog",
+   "column": "Relies on",
+   "name": "Recorder program",
+   "state": "planned",
+   "note": "Separate. The dock only calls it."
+  }
+ ],
+ "links": [
+  {
+   "from": "shelf",
+   "does": "opens in",
+   "to": "popup"
+  },
+  {
+   "from": "readings",
+   "does": "open a page in",
+   "to": "popup"
+  },
+  {
+   "from": "settings",
+   "does": "is one of the",
+   "to": "popup"
+  },
+  {
+   "from": "lookswin",
+   "does": "opens from",
+   "to": "settings"
+  },
+  {
+   "from": "text",
+   "does": "uses",
+   "to": "over"
+  },
+  {
+   "from": "colour",
+   "does": "uses",
+   "to": "over"
+  },
+  {
+   "from": "pixel",
+   "does": "will reuse",
+   "to": "over"
+  },
+  {
+   "from": "menu",
+   "does": "is drawn by",
+   "to": "layerrs"
+  },
+  {
+   "from": "popup",
+   "does": "is drawn by",
+   "to": "popuprs"
+  },
+  {
+   "from": "over",
+   "does": "is run by",
+   "to": "pickrs"
+  },
+  {
+   "from": "ruler",
+   "does": "is run by",
+   "to": "rulerrs"
+  },
+  {
+   "from": "readings",
+   "does": "come from",
+   "to": "readrs"
+  },
+  {
+   "from": "speed",
+   "does": "runs in",
+   "to": "helper"
+  },
+  {
+   "from": "text",
+   "does": "sends its picture to",
+   "to": "helper"
+  },
+  {
+   "from": "charge",
+   "does": "is sent by",
+   "to": "readrs"
+  },
+  {
+   "from": "quick",
+   "does": "uses",
+   "to": "mic"
+  },
+  {
+   "from": "quick",
+   "does": "uses",
+   "to": "main"
+  },
+  {
+   "from": "shelf",
+   "does": "keeps its list with",
+   "to": "storers"
+  },
+  {
+   "from": "settings",
+   "does": "changes",
+   "to": "config"
+  },
+  {
+   "from": "lookswin",
+   "does": "changes",
+   "to": "looksrs"
+  },
+  {
+   "from": "lookswin",
+   "does": "is drawn by",
+   "to": "editorrs"
+  },
+  {
+   "from": "popuprs",
+   "does": "shows windows through",
+   "to": "layerrs"
+  },
+  {
+   "from": "main",
+   "does": "gets sizes from",
+   "to": "looksrs"
+  },
+  {
+   "from": "popuprs",
+   "does": "gets sizes from",
+   "to": "looksrs"
+  },
+  {
+   "from": "rulerrs",
+   "does": "gets sizes from",
+   "to": "looksrs"
+  },
+  {
+   "from": "main",
+   "does": "draws with",
+   "to": "drawrs"
+  },
+  {
+   "from": "popuprs",
+   "does": "draws with",
+   "to": "drawrs"
+  },
+  {
+   "from": "rulerrs",
+   "does": "draws with",
+   "to": "drawrs"
+  },
+  {
+   "from": "config",
+   "does": "saves to",
+   "to": "f_set"
+  },
+  {
+   "from": "looksrs",
+   "does": "saves to",
+   "to": "f_look"
+  },
+  {
+   "from": "storers",
+   "does": "saves to",
+   "to": "f_shelf"
+  },
+  {
+   "from": "pickrs",
+   "does": "saves to",
+   "to": "f_col"
+  },
+  {
+   "from": "rulerrs",
+   "does": "saves to",
+   "to": "f_rule"
+  },
+  {
+   "from": "readrs",
+   "does": "asks",
+   "to": "asus"
+  },
+  {
+   "from": "readrs",
+   "does": "asks",
+   "to": "win"
+  },
+  {
+   "from": "readrs",
+   "does": "asks",
+   "to": "gfx"
+  },
+  {
+   "from": "helper",
+   "does": "asks",
+   "to": "ocr"
+  },
+  {
+   "from": "helper",
+   "does": "asks",
+   "to": "cf"
+  },
+  {
+   "from": "rulerrs",
+   "does": "will ask",
+   "to": "edid"
+  },
+  {
+   "from": "rec",
+   "does": "starts",
+   "to": "recprog"
+  },
+  {
+   "from": "cam",
+   "does": "waits for its program, like",
+   "to": "rec"
+  }
+ ]
+}

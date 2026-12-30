@@ -1,0 +1,321 @@
+{
+ "id": "project",
+ "title": "Whole project",
+ "about": "How the separate programs, shared files and rules fit together.",
+ "columns": [
+  "What you want",
+  "Programs",
+  "Build order",
+  "Shared pieces",
+  "Where it runs"
+ ],
+ "nodes": [
+  {
+   "id": "goal",
+   "column": "What you want",
+   "name": "A desktop that looks good and works hard",
+   "state": "built",
+   "note": "The reason for the whole project."
+  },
+  {
+   "id": "light",
+   "column": "What you want",
+   "name": "Extremely light",
+   "state": "built",
+   "note": "Must not become a bottleneck. Every program is judged by this."
+  },
+  {
+   "id": "look",
+   "column": "What you want",
+   "name": "Everything adjustable",
+   "state": "built",
+   "note": "Every size, gap, padding and colour, from very small to big and spacious, with JSON export."
+  },
+  {
+   "id": "own",
+   "column": "What you want",
+   "name": "Own list per program",
+   "state": "planned",
+   "note": "Photos and recordings never go to the Shelf. Each program keeps its own list."
+  },
+  {
+   "id": "dock",
+   "column": "Programs",
+   "name": "Dock",
+   "state": "built",
+   "note": "The strip along the top. Version 0.4 is built, and so is Looks, the first step of 0.5. Has its own graph."
+  },
+  {
+   "id": "recorder",
+   "column": "Programs",
+   "name": "Recorder and transcript",
+   "state": "planned",
+   "note": "A separate program with its own windows and settings. Has its own graph."
+  },
+  {
+   "id": "camera",
+   "column": "Programs",
+   "name": "Camera",
+   "state": "later",
+   "note": "A separate light camera program, after 0.5. Has its own graph."
+  },
+  {
+   "id": "s1",
+   "column": "Build order",
+   "name": "Step 1: Looks",
+   "state": "built",
+   "note": "Make everything adjustable first, so later windows are built on it."
+  },
+  {
+   "id": "s2",
+   "column": "Build order",
+   "name": "Step 2: Rulers",
+   "state": "planned",
+   "note": "Automatic size for the screen ruler, click to copy, and the new pixel ruler."
+  },
+  {
+   "id": "s3",
+   "column": "Build order",
+   "name": "Step 3: Recorder",
+   "state": "planned",
+   "note": "Recording first, then transcript from audio, then live transcript."
+  },
+  {
+   "id": "s4",
+   "column": "Build order",
+   "name": "Later: Camera",
+   "state": "later",
+   "note": "Not part of 0.5."
+  },
+  {
+   "id": "rust",
+   "column": "Shared pieces",
+   "name": "Rust and plain Windows calls",
+   "state": "built",
+   "note": "No big toolkits. Each program is one small file."
+  },
+  {
+   "id": "draw",
+   "column": "Shared pieces",
+   "name": "Drawing code",
+   "state": "built",
+   "note": "One small file that draws text, icons, boxes and graphs. Each program can reuse it."
+  },
+  {
+   "id": "looks",
+   "column": "Shared pieces",
+   "name": "Looks file",
+   "state": "built",
+   "note": "One readable JSON file of sizes and colours. The recorder can read the same file."
+  },
+  {
+   "id": "cloud",
+   "column": "Shared pieces",
+   "name": "Cloud tests",
+   "state": "built",
+   "note": "Everything is tried in the cloud first, with pictures for you to check."
+  },
+  {
+   "id": "laptop",
+   "column": "Where it runs",
+   "name": "Your laptop",
+   "state": "built",
+   "note": "ASUS Vivobook S 14 Flip. The dock has not run here yet.",
+   "laptop": true
+  },
+  {
+   "id": "clear",
+   "column": "Where it runs",
+   "name": "Laptop test",
+   "state": "now",
+   "note": "Everything marked with a laptop is tried there before it counts as working.",
+   "laptop": true
+  },
+  {
+   "id": "page",
+   "column": "Where it runs",
+   "name": "Picture page",
+   "state": "built",
+   "note": "Pictures of the real program, updated after each step."
+  },
+  {
+   "id": "plan",
+   "column": "Where it runs",
+   "name": "Dock 0.5 plan",
+   "state": "built",
+   "note": "The agreed plan with every range and choice."
+  }
+ ],
+ "links": [
+  {
+   "from": "goal",
+   "does": "needs",
+   "to": "dock"
+  },
+  {
+   "from": "goal",
+   "does": "needs",
+   "to": "look"
+  },
+  {
+   "from": "goal",
+   "does": "needs",
+   "to": "light"
+  },
+  {
+   "from": "goal",
+   "does": "grows with",
+   "to": "recorder"
+  },
+  {
+   "from": "goal",
+   "does": "grows with",
+   "to": "camera"
+  },
+  {
+   "from": "light",
+   "does": "is why we use",
+   "to": "rust"
+  },
+  {
+   "from": "light",
+   "does": "is why it is separate from the dock",
+   "to": "recorder"
+  },
+  {
+   "from": "light",
+   "does": "is why it is separate from the dock",
+   "to": "camera"
+  },
+  {
+   "from": "look",
+   "does": "is built in",
+   "to": "s1"
+  },
+  {
+   "from": "look",
+   "does": "is stored in",
+   "to": "looks"
+  },
+  {
+   "from": "own",
+   "does": "applies to",
+   "to": "recorder"
+  },
+  {
+   "from": "own",
+   "does": "applies to",
+   "to": "camera"
+  },
+  {
+   "from": "dock",
+   "does": "is changed by",
+   "to": "s1"
+  },
+  {
+   "from": "dock",
+   "does": "is changed by",
+   "to": "s2"
+  },
+  {
+   "from": "dock",
+   "does": "starts and stops",
+   "to": "recorder"
+  },
+  {
+   "from": "dock",
+   "does": "will open",
+   "to": "camera"
+  },
+  {
+   "from": "recorder",
+   "does": "is built in",
+   "to": "s3"
+  },
+  {
+   "from": "camera",
+   "does": "is built in",
+   "to": "s4"
+  },
+  {
+   "from": "s1",
+   "does": "comes before",
+   "to": "s2"
+  },
+  {
+   "from": "s2",
+   "does": "comes before",
+   "to": "s3"
+  },
+  {
+   "from": "s3",
+   "does": "comes before",
+   "to": "s4"
+  },
+  {
+   "from": "s1",
+   "does": "makes",
+   "to": "looks"
+  },
+  {
+   "from": "dock",
+   "does": "is drawn by",
+   "to": "draw"
+  },
+  {
+   "from": "recorder",
+   "does": "is drawn by",
+   "to": "draw"
+  },
+  {
+   "from": "dock",
+   "does": "reads",
+   "to": "looks"
+  },
+  {
+   "from": "recorder",
+   "does": "can read",
+   "to": "looks"
+  },
+  {
+   "from": "draw",
+   "does": "is written in",
+   "to": "rust"
+  },
+  {
+   "from": "cloud",
+   "does": "makes pictures for",
+   "to": "page"
+  },
+  {
+   "from": "cloud",
+   "does": "proves what it can before",
+   "to": "laptop"
+  },
+  {
+   "from": "clear",
+   "does": "runs on",
+   "to": "laptop"
+  },
+  {
+   "from": "plan",
+   "does": "sets the order of",
+   "to": "s1"
+  },
+  {
+   "from": "plan",
+   "does": "sets the order of",
+   "to": "s2"
+  },
+  {
+   "from": "plan",
+   "does": "sets the order of",
+   "to": "s3"
+  },
+  {
+   "from": "plan",
+   "does": "sets the order of",
+   "to": "s4"
+  }
+ ]
+}

@@ -1,31 +1,47 @@
 //! Drawing into one memory bitmap. Icons are short line paths on a 24 by 24 grid,
 //! smoothed here, so no graphics library or icon font has to be loaded.
-use windows::core::w;
+//! Colours are 0xTTRRGGBB, where TT is how see-through they are. The bitmap keeps what Windows wants for
+//! see-through windows: each pixel's colour already multiplied by how solid it is.
+use std::cell::{Cell, RefCell};
+use windows::core::PCWSTR;
 use windows::Win32::Foundation::{COLORREF, RECT, SIZE};
 use windows::Win32::Graphics::Gdi::*;
 
 pub struct Canvas {
     pub dc: HDC,
     bitmap: HBITMAP,
-    fonts: Vec<HFONT>,
+    fonts: Vec<(HFONT, i32)>,
     old: (HGDIOBJ, HGDIOBJ),
     bits: *mut u32,
     pub w: i32,
     pub h: i32,
+    /// Nothing is drawn outside this.
+    clip: Cell<RECT>,
+    /// Icon lines, in hundredths of their normal thickness.
+    pub thick: i32,
+    /// Where text is drawn first, to see which parts of each pixel it covers.
+    scratch: RefCell<Option<Box<Canvas>>>,
 }
 
 pub fn bgr(rgb: u32) -> COLORREF {
-    COLORREF((rgb & 0xff) << 16 | rgb & 0xff00 | rgb >> 16)
+    COLORREF((rgb & 0xff) << 16 | rgb & 0xff00 | rgb >> 16 & 0xff)
 }
 
-fn mix(under: u32, over: u32, a: f32) -> u32 {
-    let c = |s: u32| ((under >> s & 255) as f32 * (1.0 - a) + (over >> s & 255) as f32 * a) as u32;
-    c(16) << 16 | c(8) << 8 | c(0)
+/// Lays a colour over a pixel, covering part `k` of it.
+fn over(under: u32, c: u32, k: f32) -> u32 {
+    let a = k * (255 - (c >> 24)) as f32 / 255.0;
+    if a >= 1.0 { return c & 0xFFFFFF | 0xFF00_0000 }
+    let one = |s: u32, v: u32| ((under >> s & 255) as f32 * (1.0 - a) + v as f32 * a + 0.5) as u32;
+    one(24, 255) << 24 | one(16, c >> 16 & 255) << 16 | one(8, c >> 8 & 255) << 8 | one(0, c & 255)
+}
+
+pub fn rect(x: i32, y: i32, w: i32, h: i32) -> RECT {
+    RECT { left: x, top: y, right: x + w, bottom: y + h }
 }
 
 impl Canvas {
     /// `fonts` lists sizes and weights; text calls pick one by its place in the list.
-    pub fn new(w: i32, h: i32, dpi: u32, fonts: &[(i32, i32)]) -> Option<Canvas> {
+    pub fn new(w: i32, h: i32, dpi: u32, face: &str, fonts: &[(i32, i32)]) -> Option<Canvas> {
         unsafe {
             let dc = CreateCompatibleDC(None);
             let info = BITMAPINFO { bmiHeader: BITMAPINFOHEADER { biSize: size_of::<BITMAPINFOHEADER>() as u32, biWidth: w, biHeight: -h, biPlanes: 1, biBitCount: 32, ..Default::default() }, ..Default::default() };
@@ -34,15 +50,54 @@ impl Canvas {
                 let _ = DeleteDC(dc);
                 return None;
             };
-            let fonts: Vec<HFONT> = fonts.iter().map(|(size, weight)| CreateFontW(-((size * dpi as i32 + 48) / 96), 0, 0, 0, *weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, w!("Segoe UI"))).collect();
-            let old = (SelectObject(dc, bitmap.into()), SelectObject(dc, fonts[0].into()));
+            let face: Vec<u16> = face.encode_utf16().chain([0]).collect();
+            let old = SelectObject(dc, bitmap.into());
+            let mut first = HGDIOBJ::default();
+            let fonts: Vec<(HFONT, i32)> = fonts.iter().enumerate().map(|(n, (size, weight))| {
+                let f = CreateFontW(-((size * dpi as i32 + 48) / 96), 0, 0, 0, *weight, 0, 0, 0, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, 0, PCWSTR(face.as_ptr()));
+                let was = SelectObject(dc, f.into());
+                if n == 0 { first = was }
+                let mut m = TEXTMETRICW::default();
+                let _ = GetTextMetricsW(dc, &mut m);
+                (f, m.tmHeight)
+            }).collect();
             SetBkMode(dc, TRANSPARENT);
-            Some(Canvas { dc, bitmap, fonts, old, bits: bits as *mut u32, w, h })
+            Some(Canvas { dc, bitmap, fonts, old: (old, first), bits: bits as *mut u32, w, h, clip: Cell::new(rect(0, 0, w, h)), thick: 100, scratch: RefCell::new(None) })
         }
     }
 
+    /// Limits drawing to one part, or to nothing less than the whole with None.
+    pub fn clip(&self, r: Option<RECT>) {
+        let r = r.unwrap_or(rect(0, 0, self.w, self.h));
+        self.clip.set(RECT { left: r.left.max(0), top: r.top.max(0), right: r.right.min(self.w), bottom: r.bottom.min(self.h) });
+    }
+
+    /// The part of a box that can be drawn on now.
+    pub fn seen(&self, r: RECT) -> Option<RECT> {
+        let c = self.clip.get();
+        let r = RECT { left: r.left.max(c.left), top: r.top.max(c.top), right: r.right.min(c.right), bottom: r.bottom.min(c.bottom) };
+        (r.left < r.right && r.top < r.bottom).then_some(r)
+    }
+
+    /// Empties a part completely.
+    pub fn clear(&self, r: RECT) { self.each(r, |_, _, p| *p = 0); }
+
     pub fn fill(&self, r: RECT, rgb: u32) {
-        self.each(r, |_, _, p| *p = rgb);
+        self.each(r, |_, _, p| *p = over(*p, rgb, 1.0));
+    }
+
+    /// A window's own background, with its border. Everything that was there before is gone.
+    pub fn ground(&self, r: RECT, radius: i32, rgb: u32, border: i32, line: u32) {
+        if radius <= 0 && rgb >> 24 == 0 {
+            // The usual bar: one plain colour, so there is nothing to blend.
+            self.each(r, |_, _, p| *p = rgb | 0xFF00_0000);
+            return self.outline(r, 0, border, line);
+        }
+        self.clear(r);
+        self.round(r, radius, rgb);
+        self.outline(r, radius, border, line);
+        // Windows lets clicks through where nothing is drawn, so even a fully clear background is a tiny bit solid.
+        self.each(r, |_, _, p| if *p >> 24 == 0 { *p = 0x0100_0000 });
     }
 
     pub fn each(&self, r: RECT, mut f: impl FnMut(i32, i32, &mut u32)) {
@@ -52,9 +107,10 @@ impl Canvas {
 
     /// The same, for calls that come many at a time with no text drawn in between.
     fn dots(&self, r: RECT, mut f: impl FnMut(i32, i32, &mut u32)) {
-        for y in r.top.max(0)..r.bottom.min(self.h) {
-            for x in r.left.max(0)..r.right.min(self.w) {
-                // Inside the bitmap: x and y are limited to its size just above.
+        let c = self.clip.get();
+        for y in r.top.max(c.top)..r.bottom.min(c.bottom) {
+            for x in r.left.max(c.left)..r.right.min(c.right) {
+                // Inside the bitmap: `clip` never reaches outside it.
                 f(x, y, unsafe { &mut *self.bits.add((y * self.w + x) as usize) });
             }
         }
@@ -81,7 +137,7 @@ impl Canvas {
             self.dots(r, |x, _, p| {
                 let far = ((x as f32 + 0.5 - mid) * dy / long).abs();
                 let k = (reach - far).clamp(0.0, 1.0);
-                if k > 0.0 { *p = mix(*p, rgb, k) }
+                if k > 0.0 { *p = over(*p, rgb, k) }
             });
         }
     }
@@ -91,7 +147,7 @@ impl Canvas {
         self.each(RECT { left: mid.0, top: mid.1 - radius - 2, right: mid.0 + radius + 2, bottom: mid.1 }, |x, y, p| {
             let (dx, dy) = ((x - mid.0) as f32 + 0.5, (mid.1 - y) as f32 - 0.5);
             let k = (1.25 - (dx.hypot(dy) - radius as f32).abs()).clamp(0.0, 1.0);
-            if k > 0.0 && dy.atan2(dx).to_degrees() <= degrees { *p = mix(*p, rgb, k) }
+            if k > 0.0 && dy.atan2(dx).to_degrees() <= degrees { *p = over(*p, rgb, k) }
         });
     }
 
@@ -108,19 +164,22 @@ impl Canvas {
         self.each(r, |x, y, p| {
             let Some((top, steep)) = line[(x - r.left) as usize] else { return };
             let from = y as f32 + 0.5 - top;
-            if from > 0.0 { *p = mix(*p, rgb, 0.14) }
+            if from > 0.0 { *p = over(*p, rgb, 0.14) }
             let a = (wide / 2.0 + 0.5 - from.abs() / steep).clamp(0.0, 1.0);
-            if a > 0.0 { *p = mix(*p, rgb, a) }
+            if a > 0.0 { *p = over(*p, rgb, a) }
         });
     }
 
     /// A filled box with smooth round corners.
     pub fn round(&self, r: RECT, radius: i32, rgb: u32) {
+        let radius = radius.min((r.right - r.left) / 2).min((r.bottom - r.top) / 2).max(0);
         self.boxed(r, radius, rgb, |d| 0.5 - d);
     }
 
     /// The same box as a thin outline, `wide` pixels across.
     pub fn outline(&self, r: RECT, radius: i32, wide: i32, rgb: u32) {
+        if wide <= 0 { return }
+        let radius = radius.min((r.right - r.left) / 2).min((r.bottom - r.top) / 2).max(0);
         self.boxed(r, radius, rgb, |d| (0.5 - d).min(d + wide as f32 + 0.5));
     }
 
@@ -134,7 +193,7 @@ impl Canvas {
             let d = dx.max(0.0).hypot(dy.max(0.0)) + dx.max(dy).min(0.0) - q;
             let a = cover(d).clamp(0.0, 1.0);
             if a > 0.0 {
-                *p = if a >= 1.0 { rgb } else { mix(*p, rgb, a) };
+                *p = over(*p, rgb, a);
             }
         });
     }
@@ -143,25 +202,54 @@ impl Canvas {
         let u: Vec<u16> = s.encode_utf16().collect();
         let mut size = SIZE::default();
         unsafe {
-            SelectObject(self.dc, self.fonts[font].into());
+            SelectObject(self.dc, self.fonts[font].0.into());
             let _ = GetTextExtentPoint32W(self.dc, &u, &mut size);
         }
         size.cx
     }
 
-    /// One line, centred top to bottom, and cut short with dots if it doesn't fit.
-    pub fn text(&self, font: usize, s: &str, mut r: RECT, rgb: u32) {
-        if s.is_empty() {
-            return; // an empty list has no real address to hand to Windows
+    pub fn height(&self, font: usize) -> i32 { self.fonts[font].1 }
+
+    /// One line, centred top to bottom, and cut short with dots if it doesn't fit. Never cut off at the
+    /// top or bottom, even in a place that is lower than the letters.
+    pub fn text(&self, font: usize, s: &str, r: RECT, rgb: u32) {
+        let high = self.fonts[font].1;
+        let (top, c) = ((r.top + r.bottom - high) / 2, self.clip.get());
+        if s.is_empty() || r.right <= r.left || top >= c.bottom || top + high <= c.top || r.left >= c.right { return }
+        let full = self.width(font, s);
+        let wide = (r.right - r.left).min(full + 4);
+        // A lone ".." says nothing.
+        if full > wide && wide < high * 2 { return }
+        let mut slot = self.scratch.borrow_mut();
+        if slot.as_ref().is_none_or(|t| t.w < wide || t.h < high) {
+            let (w, h) = slot.take().map_or((0, 0), |t| (t.w, t.h));
+            *slot = Canvas::new(wide.max(w).max(256), high.max(h), 96, "", &[]).map(Box::new);
         }
+        let Some(t) = slot.as_ref() else { return };
         // Windows may write its dots past the end, so leave it room.
         let n = s.encode_utf16().count();
         let mut u: Vec<u16> = s.encode_utf16().chain([0; 4]).collect();
+        let mut place = rect(0, 0, wide, high);
+        t.clear(place);
         unsafe {
-            SelectObject(self.dc, self.fonts[font].into());
-            SetTextColor(self.dc, bgr(rgb));
-            DrawTextW(self.dc, &mut u[..n], &mut r, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | DT_END_ELLIPSIS);
+            let was = SelectObject(t.dc, self.fonts[font].0.into());
+            SetTextColor(t.dc, COLORREF(0xFFFFFF));
+            DrawTextW(t.dc, &mut u[..n], &mut place, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX | if full > wide { DT_END_ELLIPSIS } else { DT_NOCLIP });
+            SelectObject(t.dc, was);
         }
+        let part = |v: u32, s: u32| (v >> s & 255) as f32 / 255.0;
+        let solid = (255 - (rgb >> 24)) as f32 / 255.0;
+        self.each(rect(r.left, top, wide, high), |x, y, p| {
+            let k = t.pixel(x - r.left, y - top);
+            if k == 0 { return }
+            if *p >> 24 == 255 {
+                // Red, green and blue are covered separately, which is what makes small letters sharp.
+                let one = |s: u32| { let a = part(k, s) * solid; ((*p >> s & 255) as f32 * (1.0 - a) + (rgb >> s & 255) as f32 * a + 0.5) as u32 };
+                *p = 0xFF00_0000 | one(16) << 16 | one(8) << 8 | one(0);
+            } else {
+                *p = over(*p, rgb, (part(k, 16) + part(k, 8) + part(k, 0)) / 3.0);
+            }
+        });
     }
 
     /// `path` holds lines of x,y pairs; a line ends at `;`.
@@ -174,7 +262,7 @@ impl Canvas {
                 lines.push([q[0] * k, q[1] * k, q[2] * k, q[3] * k]);
             }
         }
-        let half = (0.85 * k).max(0.55);
+        let half = (0.85 * k * self.thick as f32 / 100.0).max(0.4);
         self.each(RECT { left, top, right: left + size, bottom: top + size }, |x, y, p| {
             let (px, py) = ((x - left) as f32 + 0.5, (y - top) as f32 + 0.5);
             let d = lines.iter().map(|l| {
@@ -184,7 +272,7 @@ impl Canvas {
             }).fold(f32::MAX, f32::min);
             let a = (half + 0.5 - d).clamp(0.0, 1.0);
             if a > 0.0 {
-                *p = mix(*p, rgb, a);
+                *p = over(*p, rgb, a);
             }
         });
     }
@@ -194,10 +282,10 @@ impl Drop for Canvas {
     fn drop(&mut self) {
         unsafe {
             SelectObject(self.dc, self.old.0);
-            SelectObject(self.dc, self.old.1);
+            if !self.old.1.is_invalid() { SelectObject(self.dc, self.old.1); }
             let _ = DeleteObject(self.bitmap.into());
             for f in &self.fonts {
-                let _ = DeleteObject((*f).into());
+                let _ = DeleteObject(f.0.into());
             }
             let _ = DeleteDC(self.dc);
         }
