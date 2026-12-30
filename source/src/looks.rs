@@ -137,6 +137,7 @@ looks! {
         COff muted "Microphone muted" Colour 0 0 : 0xC23B2A 0xFF9A8C 0;
         CHot warning "Too hot" Colour 0 0 : 0xB85C00 0xFFAB5E 0;
         CRuler ruler "Ruler edge" Colour 0 0 : 0xE3E8EE 0x31353C 0;
+        CPixels pixel_ruler "Pixel ruler lines" Colour 0 0 : 0xFF4500 0xFF4500 0;
         CShadow shadow "Shadow" Colour 0 0 : 0x7F000000 0x60000000 0;
     }
     effects "Effects" {
@@ -148,7 +149,7 @@ looks! {
 impl K {
     pub fn def(self) -> &'static Def { &DEFS[self as usize] }
     /// Whether one window can have its own value. The bar and the window sizes belong to one thing only.
-    pub fn per_window(self) -> bool { !matches!(self.def().group, "bar" | "size" | "effects") && !matches!(self, K::TextBar | K::TextBarSmall | K::TextMarks | K::IconBar | K::RoundBar | K::RoundItem | K::ShadowBar | K::CBar | K::CShelf | K::CRuler) }
+    pub fn per_window(self) -> bool { !matches!(self.def().group, "bar" | "size" | "effects") && !matches!(self, K::TextBar | K::TextBarSmall | K::TextMarks | K::IconBar | K::RoundBar | K::RoundItem | K::ShadowBar | K::CBar | K::CShelf | K::CRuler | K::CPixels) }
 }
 
 /// The windows that can have values of their own.

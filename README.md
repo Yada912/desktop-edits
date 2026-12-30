@@ -16,7 +16,7 @@ A very light dock for the top of the Windows screen, with lots of tools. Written
 
 ## State
 
-Version 0.5 is in progress. Looks (every size, gap and colour can be changed) is built. The ruler changes and the pixel ruler are next, then the recorder.
+Version 0.5 is in progress. Looks (every size, gap and colour can be changed) and both rulers are built. The recorder is next.
 
 So far the dock has been tested in the cloud through Wine, not on real Windows. `source/README.md` lists what still needs a real laptop.
 
@@ -31,7 +31,7 @@ cargo build --release
 
 The builds here are made on Linux with `cargo build --release --target x86_64-pc-windows-gnu`. Building on Windows itself should work the same way but hasn't been tried yet.
 
-Tests run one file at a time, for example `rustc --edition 2021 --test src/looks.rs`, and then start the program it makes. The files with tests are `config`, `store`, `recent`, `measure` and `looks`.
+Tests run one file at a time, for example `rustc --edition 2021 --test src/looks.rs`, and then start the program it makes. The files with tests are `config`, `store`, `recent`, `measure`, `edges` and `looks`.
 
 ## Working on it
 

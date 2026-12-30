@@ -37,14 +37,14 @@
    "column": "On the bar",
    "name": "Screen ruler",
    "state": "built",
-   "note": "A real-life size rectangle for measuring paper. Step 2 adds automatic size and click to copy.",
+   "note": "A real-life size rectangle for measuring paper. Sizes itself, and copies any number you click.",
    "laptop": true
   },
   {
    "id": "pixel",
    "column": "On the bar",
    "name": "Pixel ruler",
-   "state": "planned",
+   "state": "built",
    "note": "A cross that runs to the nearest colour edges. Each click pins a measurement until you close it."
   },
   {
@@ -178,6 +178,13 @@
    "note": "Take the readings. Hidden items are not read."
   },
   {
+   "id": "pixrs",
+   "column": "Code",
+   "name": "pixels.rs, edges.rs",
+   "state": "built",
+   "note": "The pixel ruler: the still, the pins, and where a colour ends."
+  },
+  {
    "id": "rulerrs",
    "column": "Code",
    "name": "ruler.rs, measure.rs",
@@ -248,6 +255,13 @@
    "note": "Recent colours. Recent texts are never saved."
   },
   {
+   "id": "f_pix",
+   "column": "Saved on the laptop",
+   "name": "pixels.txt",
+   "state": "built",
+   "note": "The pixel ruler's shape, edge setting and millimetres."
+  },
+  {
    "id": "f_rule",
    "column": "Saved on the laptop",
    "name": "ruler.txt",
@@ -297,7 +311,7 @@
    "id": "edid",
    "column": "Relies on",
    "name": "Screen's stored size",
-   "state": "planned",
+   "state": "built",
    "note": "The physical size the screen reports. Used for automatic ruler size.",
    "laptop": true
   },
@@ -342,8 +356,8 @@
   },
   {
    "from": "pixel",
-   "does": "will reuse",
-   "to": "over"
+   "does": "is run by",
+   "to": "pixrs"
   },
   {
    "from": "menu",
@@ -502,8 +516,28 @@
   },
   {
    "from": "rulerrs",
-   "does": "will ask",
+   "does": "asks",
    "to": "edid"
+  },
+  {
+   "from": "pixrs",
+   "does": "gets the scale from",
+   "to": "rulerrs"
+  },
+  {
+   "from": "pixrs",
+   "does": "gets sizes from",
+   "to": "looksrs"
+  },
+  {
+   "from": "pixrs",
+   "does": "draws with",
+   "to": "drawrs"
+  },
+  {
+   "from": "pixrs",
+   "does": "saves to",
+   "to": "f_pix"
   },
   {
    "from": "rec",

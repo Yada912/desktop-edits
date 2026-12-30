@@ -5,6 +5,7 @@ mod config;
 mod drag;
 mod detail;
 mod draw;
+mod edges;
 mod editor;
 mod gpu;
 mod helper;
@@ -14,6 +15,7 @@ mod measure;
 mod menu;
 mod mic;
 mod pick;
+mod pixels;
 mod popup;
 mod read;
 mod recent;
@@ -72,6 +74,7 @@ const I_GEAR: &str = "12 9 14.1 9.9 15 12 14.1 14.1 12 15 9.9 14.1 9 12 9.9 9.9 
 const I_GPU: &str = "6 6 18 6 18 18 6 18 6 6;9 3 9 6;15 3 15 6;9 18 9 21;15 18 15 21;3 9 6 9;3 15 6 15;18 9 21 9;18 15 21 15";
 const I_TEXT: &str = "4 8 4 4 8 4;16 4 20 4 20 8;20 16 20 20 16 20;8 20 4 20 4 16;8 9 16 9;12 9 12 16";
 const I_DROP: &str = "14 6 18 10;12 8 4 16 4 20 8 20 16 12;15 5 17 3 21 7 19 9";
+const I_PIXELS: &str = "12 3 12 21;3 12 21 12;9 3 15 3;9 21 15 21;3 9 3 15;21 9 21 15";
 const I_RULER: &str = "3 16 16 3 21 8 8 21 3 16;6.5 12.5 9 15;9.5 9.5 11 11;12.5 6.5 15 9";
 const I_TEMP: &str = "10 14 10 5 10.6 3.6 12 3 13.4 3.6 14 5 14 14 15.6 16 15.8 18.4 14.6 20.4 12 21.5 9.4 20.4 8.2 18.4 8.4 16 10 14;12 9 12 17";
 const I_GAUGE: &str = "4 18 3 13.5 4.2 9.2 7.4 6 12 4.6 16.6 6 19.8 9.2 21 13.5 20 18;12 15 16 9";
@@ -151,7 +154,7 @@ thread_local!(static APP: RefCell<Option<App>> = const { RefCell::new(None) });
 
 pub fn icon(id: Id) -> &'static str {
     match id {
-        Id::Text => I_TEXT, Id::Colour => I_DROP, Id::Ruler => I_RULER, Id::Temps => I_TEMP, Id::Net => I_GAUGE, Id::Gpu => I_GPU, Id::Charge => I_CAP,
+        Id::Text => I_TEXT, Id::Colour => I_DROP, Id::Ruler => I_RULER, Id::Pixels => I_PIXELS, Id::Temps => I_TEMP, Id::Net => I_GAUGE, Id::Gpu => I_GPU, Id::Charge => I_CAP,
         Id::Mic => I_MIC, Id::Awake => I_CUP, Id::Shelf => I_SHELF, Id::Cpu => I_CPU, Id::Ram => I_RAM,
         Id::Up => I_UP, Id::Down => I_DOWN, Id::Ssd => I_SSD, Id::Battery => I_BATT, Id::Clock => I_CLOCK,
     }
@@ -240,7 +243,7 @@ impl App {
                         None => "Shelf".into(),
                     }
                 }
-                Id::Text | Id::Colour | Id::Ruler => String::new(),
+                Id::Text | Id::Colour | Id::Ruler | Id::Pixels => String::new(),
                 Id::Temps => {
                     let high = [r.cpu_temp, r.gpu_temp, r.ssd_temp].into_iter().flatten().max();
                     if self.hot(high) { color = K::CHot }
@@ -889,6 +892,10 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
                 if pick::open(if id == Id::Text { Tool::Text } else { Tool::Colour }).is_none() { with(|a| a.say("The screen can't be read".into())); }
             }
             Some(What::Item(Id::Ruler)) => { popup::close(); ruler::open(); }
+            Some(What::Item(Id::Pixels)) => {
+                popup::close();
+                if pixels::open().is_none() { with(|a| a.say("The screen can't be read".into())); }
+            }
             Some(What::Recent(id, n)) => { with(|a| a.copy_recent(id, n)); }
             Some(What::Item(id)) => { with(|a| a.click(id)); }
             None => {}
@@ -898,6 +905,7 @@ extern "system" fn wndproc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRES
             popup::close();
             editor::close();
             pick::close();
+            pixels::close();
             ruler::close();
             drop_hint();
             let _ = RevokeDragDrop(hwnd);
@@ -928,6 +936,7 @@ fn main() -> Result<()> {
         layer::register(module.into());
         menu::register(module.into(), class.hCursor);
         pick::register(module.into());
+        pixels::register(module.into());
         ruler::register(module.into());
         popup::register(module.into(), class.hCursor);
         let hwnd = CreateWindowExW(layer::STYLE | WS_EX_NOACTIVATE, w!("LightDock"), w!("Light dock"), WS_POPUP, 0, 0, 100, 25, None, None, Some(module.into()), None)?;

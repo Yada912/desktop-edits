@@ -32,13 +32,13 @@ project = graph("project", "Whole project", "How the separate programs, shared f
   ("own", "Own list per program", P, "Photos and recordings never go to the Shelf. Each program keeps its own list."),
  ]),
  ("Programs", [
-  ("dock", "Dock", B, "The strip along the top. Version 0.4 is built, and so is Looks, the first step of 0.5. Has its own graph."),
+  ("dock", "Dock", B, "The strip along the top. Version 0.4 is built, and so are Looks and the rulers, the first two steps of 0.5. Has its own graph."),
   ("recorder", "Recorder and transcript", P, "A separate program with its own windows and settings. Has its own graph."),
   ("camera", "Camera", F, "A separate light camera program, after 0.5. Has its own graph."),
  ]),
  ("Build order", [
   ("s1", "Step 1: Looks", B, "Make everything adjustable first, so later windows are built on it."),
-  ("s2", "Step 2: Rulers", P, "Automatic size for the screen ruler, click to copy, and the new pixel ruler."),
+  ("s2", "Step 2: Rulers", B, "Automatic size for the screen ruler, click to copy, and the new pixel ruler."),
   ("s3", "Step 3: Recorder", P, "Recording first, then transcript from audio, then live transcript."),
   ("s4", "Later: Camera", F, "Not part of 0.5."),
  ]),
@@ -87,8 +87,8 @@ dock = graph("dock", "Dock", "What you click, the code behind it, and what that 
   ("shelf", "Shelf", B, "Keeps files, links and text. Opens out while you drag something over it. Shows the dock's own memory and CPU use.",),
   ("text", "Text grabber", B, "Drag a box over the screen to copy its text. Recent texts sit beside it.", L),
   ("colour", "Colour picker", B, "Magnifier that copies a colour. Right-click a recent one for HEX, RGB, HSL or HSV."),
-  ("ruler", "Screen ruler", B, "A real-life size rectangle for measuring paper. Step 2 adds automatic size and click to copy.", L),
-  ("pixel", "Pixel ruler", P, "A cross that runs to the nearest colour edges. Each click pins a measurement until you close it."),
+  ("ruler", "Screen ruler", B, "A real-life size rectangle for measuring paper. Sizes itself, and copies any number you click.", L),
+  ("pixel", "Pixel ruler", B, "A cross that runs to the nearest colour edges. Each click pins a measurement until you close it."),
   ("readings", "Readings and pages", B, "CPU, RAM, graphics, SSD, battery, send, receive and temperatures. Clicking one opens a graph page.", L),
   ("speed", "Speed test", B, "Measures download and upload only when you press the button.", L),
   ("charge", "Charge limit", B, "Switches between 80% and 100%.", L),
@@ -111,6 +111,7 @@ dock = graph("dock", "Dock", "What you click, the code behind it, and what that 
   ("layerrs", "layer.rs, menu.rs", B, "See-through windows, shadows, frosted glass and the right-click menus."),
   ("drawrs", "draw.rs", B, "Text, icons, round boxes and graphs."),
   ("readrs", "read.rs, detail.rs, gpu.rs", B, "Take the readings. Hidden items are not read."),
+  ("pixrs", "pixels.rs, edges.rs", B, "The pixel ruler: the still, the pins, and where a colour ends."),
   ("rulerrs", "ruler.rs, measure.rs", B, "The ruler window and its sums."),
   ("pickrs", "pick.rs, recent.rs", B, "The overlay and the lists of recent picks."),
   ("storers", "store.rs, drag.rs", B, "The Shelf's list, dragging and the clipboard."),
@@ -123,6 +124,7 @@ dock = graph("dock", "Dock", "What you click, the code behind it, and what that 
   ("f_look", "looks.json", B, "Readable and editable by hand. Reloads when saved."),
   ("f_shelf", "shelf.txt", B, "Links to files, and kept text. Removing an item never touches the file."),
   ("f_col", "colours.txt", B, "Recent colours. Recent texts are never saved."),
+  ("f_pix", "pixels.txt", B, "The pixel ruler's shape, edge setting and millimetres."),
   ("f_rule", "ruler.txt", B, "Each screen's true scale."),
  ]),
  ("Relies on", [
@@ -131,7 +133,7 @@ dock = graph("dock", "Dock", "What you click, the code behind it, and what that 
   ("gfx", "Graphics driver", B, "Graphics use and temperature.", L),
   ("ocr", "Windows text reading", B, "Reads text from a picture on the laptop itself.", L),
   ("cf", "Cloudflare", B, "The only internet use, and only during a speed test.", L),
-  ("edid", "Screen's stored size", P, "The physical size the screen reports. Used for automatic ruler size.", L),
+  ("edid", "Screen's stored size", B, "The physical size the screen reports. Used for automatic ruler size.", L),
   ("recprog", "Recorder program", P, "Separate. The dock only calls it."),
  ]),
 ], """
@@ -141,7 +143,7 @@ settings | is one of the | popup
 lookswin | opens from | settings
 text | uses | over
 colour | uses | over
-pixel | will reuse | over
+pixel | is run by | pixrs
 menu | is drawn by | layerrs
 popup | is drawn by | popuprs
 over | is run by | pickrs
@@ -169,7 +171,11 @@ pickrs | saves to | f_col
 rulerrs | saves to | f_rule
 readrs | asks | asus win gfx
 helper | asks | ocr cf
-rulerrs | will ask | edid
+rulerrs | asks | edid
+pixrs | gets the scale from | rulerrs
+pixrs | gets sizes from | looksrs
+pixrs | draws with | drawrs
+pixrs | saves to | f_pix
 rec | starts | recprog
 cam | waits for its program, like | rec
 """)

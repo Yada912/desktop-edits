@@ -43,7 +43,7 @@
    "column": "Programs",
    "name": "Dock",
    "state": "built",
-   "note": "The strip along the top. Version 0.4 is built, and so is Looks, the first step of 0.5. Has its own graph."
+   "note": "The strip along the top. Version 0.4 is built, and so are Looks and the rulers, the first two steps of 0.5. Has its own graph."
   },
   {
    "id": "recorder",
@@ -70,7 +70,7 @@
    "id": "s2",
    "column": "Build order",
    "name": "Step 2: Rulers",
-   "state": "planned",
+   "state": "built",
    "note": "Automatic size for the screen ruler, click to copy, and the new pixel ruler."
   },
   {

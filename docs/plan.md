@@ -3,7 +3,7 @@
 Build order. Pictures are checked after each step.
 
 1. **Looks**: built.
-2. **Screen ruler changes and the pixel ruler**: in progress.
+2. **Screen ruler changes and the pixel ruler**: built.
 3. **The recorder program**: recording, then transcripts from audio, then live transcripts.
 4. **The camera program**: later, not part of 0.5.
 

@@ -73,6 +73,25 @@ impl Default for Saved {
 
 pub fn sensible(scale: f64) -> bool { (1.5..=40.0).contains(&scale) }
 
+/// The width and height of a screen's glass in millimetres, from the description its maker stored in it (EDID).
+/// None when it is damaged, or holds only the screen's shape, as projectors and some televisions do.
+pub fn makers_size(e: &[u8]) -> Option<(f64, f64)> {
+    if e.len() < 128 || e[..8] != [0, 255, 255, 255, 255, 255, 255, 0] { return None }
+    // In millimetres with the screen's own resolution, if that is given. Otherwise in whole centimetres.
+    let fine = (e[54] != 0 || e[55] != 0).then(|| (e[66] as u32 | (e[68] as u32 >> 4) << 8, e[67] as u32 | (e[68] as u32 & 15) << 8));
+    let coarse = (e[21] as u32 * 10, e[22] as u32 * 10);
+    let real = |(w, h): (u32, u32)| w >= 50 && h >= 50 && ![(160, 90), (160, 100), (1600, 900), (1600, 1000)].contains(&(w, h));
+    fine.filter(|s| real(*s)).or(Some(coarse).filter(|s| real(*s))).map(|(w, h)| (w as f64, h as f64))
+}
+
+/// Pixels per millimetre for a glass of this size, whichever way it is turned.
+pub fn auto_scale(mm: (f64, f64), px: (i32, i32)) -> f64 {
+    let px = sides(px);
+    let (long, short) = (px.0 as f64 / mm.0.max(mm.1), px.1 as f64 / mm.0.min(mm.1));
+    // A picture of another shape has black edges on two sides, and fills the glass the other way.
+    if (long / short - 1.0).abs() < 0.03 { long } else { long.max(short) }
+}
+
 impl Saved {
     /// Pixels per millimetre for a screen that has been measured, also after it was turned or its resolution changed.
     /// None if its shape changed: the picture may then be stretched or have black edges, so only a new match can tell.
@@ -86,6 +105,7 @@ impl Saved {
         self.screens.retain(|s| s.id != id);
         self.screens.push(Screen { id: id.into(), sides: sides(size), scale });
     }
+    pub fn forget(&mut self, id: &str) { self.screens.retain(|s| s.id != id); }
     pub fn text(&self) -> String {
         let mut t = format!("unit={}\nsize={:.1} {:.1}\n", self.unit.name(), self.size.0, self.size.1);
         for s in &self.screens { t += &format!("screen={}x{} {:.5} {}\n", s.sides.0, s.sides.1, s.scale, s.id) }
@@ -113,6 +133,47 @@ impl Saved {
 #[cfg(test)]
 mod tests {
     use super::*;
+    /// A screen's stored description, as far as sizes go: 1920 by 1200 pixels on 301 by 188 mm.
+    fn stored(mm: (u32, u32)) -> Vec<u8> {
+        let mut e = vec![0u8; 128];
+        e[..8].copy_from_slice(&[0, 255, 255, 255, 255, 255, 255, 0]);
+        (e[21], e[22]) = (30, 19);
+        (e[54], e[55]) = (1, 58);
+        (e[66], e[67], e[68]) = (mm.0 as u8, mm.1 as u8, ((mm.0 >> 8) << 4 | mm.1 >> 8) as u8);
+        e
+    }
+    #[test]
+    fn reads_the_makers_size() {
+        assert_eq!(makers_size(&stored((301, 188))), Some((301.0, 188.0)));
+    }
+    #[test]
+    fn falls_back_to_whole_centimetres() {
+        assert_eq!(makers_size(&stored((0, 0))), Some((300.0, 190.0)));
+    }
+    #[test]
+    fn refuses_sizes_that_are_only_a_shape_or_damaged() {
+        let mut only_shape = stored((160, 90));
+        (only_shape[21], only_shape[22]) = (16, 9);
+        assert_eq!(makers_size(&only_shape), None);
+        assert_eq!(makers_size(&stored((301, 188))[..60]), None);
+        assert_eq!(makers_size(&[7; 128]), None);
+    }
+    #[test]
+    fn auto_scale_follows_turning_and_black_edges() {
+        let near = |a: f64, b: f64| (a - b).abs() < 1e-9;
+        assert!(near(auto_scale((300.0, 200.0), (1920, 1280)), 6.4));
+        assert!(near(auto_scale((300.0, 200.0), (1280, 1920)), 6.4));
+        // A 4:3 picture in the middle of a wide screen fills its height, not its width.
+        assert!(near(auto_scale((320.0, 180.0), (1440, 1080)), 6.0));
+    }
+    #[test]
+    fn going_back_to_auto_forgets_only_that_screen() {
+        let mut s = Saved::default();
+        s.learn("a", (1920, 1080), 5.0);
+        s.learn("b", (1920, 1080), 6.0);
+        s.forget("a");
+        assert_eq!((s.scale("a", (1920, 1080)), s.scale("b", (1920, 1080))), (None, Some(6.0)));
+    }
     #[test]
     fn sums() {
         let (d, a) = diagonal(30.0, 40.0);

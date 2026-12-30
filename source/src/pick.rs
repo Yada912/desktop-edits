@@ -53,6 +53,8 @@ pub fn open(tool: Tool) -> Option<()> {
     let (dpi, look) = with(|a| (a.dpi, a.looks.all().clone()))?;
     let font = [(look.get(K::TextNormal), look.get(K::WeightNormal))];
     unsafe {
+        // Whatever we just closed must be off the screen before the picture is taken.
+        let _ = windows::Win32::Graphics::Dwm::DwmFlush();
         let [x, y, w, h] = [SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN].map(|m| GetSystemMetrics(m));
         let shot = Canvas::new(w, h, dpi, &look.font, &font)?;
         let screen = GetDC(None);
